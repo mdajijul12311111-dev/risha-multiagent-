@@ -1,0 +1,6 @@
+{
+  "name": "MultiAgent",
+  "description": "Guarded multi-agent Android accessibility command console with persona-driven TTS feedback, loop protection, and live audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
