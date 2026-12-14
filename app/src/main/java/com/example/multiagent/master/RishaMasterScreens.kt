@@ -1,0 +1,1676 @@
+package com.example.multiagent.master
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.multiagent.ActionGuard
+import com.example.multiagent.AgentAccessibilityService
+import com.example.multiagent.AgentPersona
+import com.example.multiagent.FirebaseAiAssistant
+import com.example.multiagent.SafeAction
+import com.example.multiagent.SafeActionResult
+import com.example.multiagent.character.CharacterActivity
+import com.example.multiagent.character.RenderTier
+import com.example.multiagent.character.RihadOrRishaStage
+import com.example.multiagent.character.RihadRishaWakeMatcher
+import com.example.multiagent.control.CommandExecutionResult
+import com.example.multiagent.control.LoopAndKillGuard
+import com.example.multiagent.control.VoiceCommandController
+import com.example.multiagent.core.ActionOutcome
+import com.example.multiagent.core.CoreSafetyGuard
+import com.example.multiagent.core.PhaseOneActionExecutor
+import com.example.multiagent.network.AiNetworkClient
+import com.example.multiagent.network.AiProviderOption
+import com.example.multiagent.network.SecureKeyRepository
+import com.example.multiagent.outside.OutsideControlBus
+import com.example.multiagent.outside.OutsideControlForegroundService
+import com.example.multiagent.service.ContinuousVoiceForegroundService
+import com.example.multiagent.ui.ScreenModeBadge
+import com.example.multiagent.ui.ShortActionEntry
+import com.example.multiagent.ui.TopToBottomAssistantScreen
+import com.example.multiagent.ui.buttons.VoiceButtonUiState
+import com.example.multiagent.voice.AssistantTurnUi
+import com.example.multiagent.voice.AssistantVoiceCycleManager
+import com.example.multiagent.voice.CommandIntentParser
+import com.example.multiagent.voice.GeminiOnlyVoiceEngine
+import com.example.multiagent.voice.ParsedIntentType
+import java.net.URLEncoder
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+enum class AppTab(val title: String, val icon: ImageVector, val testTag: String) {
+  HANDS_FREE("Hands-Free", Icons.Filled.Hearing, "nav_tab_hands_free"),
+  CHAT("Chat", Icons.Filled.ChatBubbleOutline, "nav_tab_chat"),
+  DASHBOARD("Dashboard", Icons.Filled.Dashboard, "nav_tab_dashboard"),
+  SETTINGS("Settings", Icons.Filled.Settings, "nav_tab_settings"),
+}
+
+@Composable
+fun RishaMasterApp() {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val keyRepo = remember { SecureKeyRepository(context) }
+  val actionGuard = remember { MasterActionGuard() }
+  val loopAndKillGuard = remember { LoopAndKillGuard() }
+  val coreSafetyGuard = remember { CoreSafetyGuard() }
+  val voiceCommandController = remember {
+    VoiceCommandController(
+      context = context,
+      guard = loopAndKillGuard,
+      accessibilityServiceProvider = { AgentAccessibilityService.getInstance() },
+    )
+  }
+  val phaseOneExecutor = remember {
+    PhaseOneActionExecutor(
+      context = context,
+      guard = coreSafetyGuard,
+      serviceProvider = { AgentAccessibilityService.getInstance() },
+    )
+  }
+  val voiceGuard = remember { OwnerVoiceGuard(context) }
+  val firebaseAiAssistant = remember { FirebaseAiAssistant() }
+
+  val serviceConnected by AgentAccessibilityService.isConnected.collectAsStateWithLifecycle()
+  val bgVoiceServiceRunning by
+    ContinuousVoiceForegroundService.isRunning.collectAsStateWithLifecycle()
+  val outsideControlState by OutsideControlBus.state.collectAsStateWithLifecycle()
+
+  var selectedTab by remember { mutableStateOf(AppTab.HANDS_FREE) }
+  var activeProvider by remember { mutableStateOf(keyRepo.getActiveProvider()) }
+  val apiKeys = remember {
+    mutableStateMapOf<AiProviderOption, String>().apply { putAll(keyRepo.getAllKeys()) }
+  }
+
+  var activeRole by remember { mutableStateOf(CharacterRole.RISHA) }
+  var currentMood by remember { mutableStateOf(EmotionalMood.CALM) }
+  var isTerminated by remember { mutableStateOf(false) }
+  var isSpeaking by remember { mutableStateOf(false) }
+
+  var handsFreeOn by remember { mutableStateOf(false) }
+  var handsFreeStatus by remember {
+    mutableStateOf("OFF — বন্ধ আছে। চালু করতে মাইক বাটনে ট্যাপ করুন।")
+  }
+  var latestTranscript by remember { mutableStateOf("") }
+
+  var overviewConfirmEnabled by remember { mutableStateOf(true) }
+  var messageOption by remember { mutableStateOf(true) }
+  var notificationPerm by remember {
+    mutableStateOf(
+      NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    )
+  }
+  var voiceScore by remember { mutableFloatStateOf(voiceGuard.currentMatchScore) }
+  var ownerPhrase by remember { mutableStateOf(voiceGuard.enrolledPhrase) }
+
+  var commandText by remember { mutableStateOf("") }
+  var pendingConfirm by remember { mutableStateOf<MasterAgentActionRequest?>(null) }
+  var isConfirmSubmitting by remember { mutableStateOf(false) }
+
+  val logs = remember {
+    mutableStateListOf(
+      MasterChatEntry(
+        tag = "READY",
+        sender = "রিশা",
+        message = "রিশা ও রিহাদ প্রস্তুত। Hands-Free বা Chat থেকে কমান্ড দিন।",
+      )
+    )
+  }
+
+  var voiceTurnUi by remember { mutableStateOf(AssistantTurnUi()) }
+  lateinit var voiceCycleManager: AssistantVoiceCycleManager
+
+  val voiceEngine = remember {
+    GeminiOnlyVoiceEngine(
+      context = context,
+      apiKeyProvider = { apiKeys[AiProviderOption.GEMINI].orEmpty() },
+      onSpeakingStateChange = { speaking ->
+        isSpeaking = speaking
+        voiceCycleManager.updateSpeakingState(speaking)
+      },
+    )
+  }
+
+  fun speak(text: String, isFemale: Boolean = activeRole.isFemale) {
+    voiceEngine.speakGeminiReply(text, isFemaleVoice = isFemale)
+  }
+
+  fun pushLog(tag: String, sender: String, msg: String) {
+    logs.add(MasterChatEntry(tag, sender, msg))
+    if (logs.size > 60) logs.removeAt(0)
+  }
+
+  fun executeApprovedRequest(req: MasterAgentActionRequest): String {
+    return when (req.type) {
+      MasterAgentActionType.MAKE_CALL -> {
+        context.startActivity(
+          Intent(Intent.ACTION_DIAL, Uri.parse("tel:${req.target}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        "${req.target} নম্বরে কল ডায়াল খুলে দিয়েছি।"
+      }
+      MasterAgentActionType.SEND_MESSAGE -> {
+        context.startActivity(
+          Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${req.target}"))
+            .putExtra("sms_body", req.payload)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        "${req.target} নম্বরের জন্য মেসেজ স্ক্রিন খুলে দিয়েছি।"
+      }
+      MasterAgentActionType.OPEN_URL -> {
+        context.startActivity(
+          Intent(Intent.ACTION_VIEW, Uri.parse(req.target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        "${req.target} খুলে দিয়েছি।"
+      }
+      MasterAgentActionType.TYPE_TEXT -> {
+        val ok = AgentAccessibilityService.getInstance()?.typeIntoFocusedInput(req.payload) == true
+        if (ok) "\"${req.payload}\" টাইপ করে দিয়েছি।"
+        else "স্ক্রিনে সক্রিয় টেক্সট বক্স পাওয়া যায়নি বা Accessibility চালু নেই।"
+      }
+      MasterAgentActionType.CLICK_UI -> {
+        val ok = AgentAccessibilityService.getInstance()?.clickNodeByText(req.target) == true
+        if (ok) "\"${req.target}\" ক্লিক করেছি।" else "\"${req.target}\" বাটনটি স্ক্রিনে পাওয়া যায়নি।"
+      }
+    }
+  }
+
+  fun dispatchActionWithGuard(req: MasterAgentActionRequest, onImmediateAllow: (String) -> Unit) {
+    val effectiveReq =
+      if (!overviewConfirmEnabled && req.requiresConfirmation) {
+        req.copy(requiresConfirmation = false)
+      } else {
+        req
+      }
+    when (val decision = actionGuard.evaluate(effectiveReq)) {
+      is MasterGuardDecision.RequireConfirmation -> {
+        pendingConfirm = decision.request
+        speak("${decision.request.summary} — অনুমোদন দিন।")
+      }
+      is MasterGuardDecision.Allow -> {
+        onImmediateAllow(executeApprovedRequest(effectiveReq))
+      }
+      is MasterGuardDecision.Block -> {
+        pushLog("BLOCK", "গার্ড", decision.reason)
+        speak(decision.reason)
+      }
+    }
+  }
+
+  lateinit var wakeListener: HandsFreeWakeListener
+
+  fun handleCommand(raw: String) {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return
+    latestTranscript = clean
+    pushLog("YOU", "আপনি", clean)
+
+    val lowerRaw = clean.lowercase(Locale.ROOT)
+    if (
+      lowerRaw == "stop" ||
+        lowerRaw == "থামো" ||
+        lowerRaw.contains("সব বন্ধ") ||
+        lowerRaw.contains("kill")
+    ) {
+      isTerminated = true
+      actionGuard.isKillSwitchEnabled = true
+      ActionGuard.shared.engageKillSwitch("Voice stop command")
+      loopAndKillGuard.tripKillSwitch()
+      coreSafetyGuard.activateKillSwitch()
+      handsFreeOn = false
+      wakeListener.setEnabled(false)
+      voiceCycleManager.stopAllVoice()
+      ContinuousVoiceForegroundService.stopService(context)
+      OutsideControlBus.triggerKillSwitch()
+      voiceEngine.stopVoice()
+      val msg = "সব অ্যাকশন তৎক্ষণাৎ বন্ধ করা হয়েছে।"
+      pushLog("TERMINATE", "গার্ড", msg)
+      speak(msg)
+      return
+    }
+
+    if (lowerRaw.contains("আবার চালু") || lowerRaw.contains("resume") || lowerRaw == "start") {
+      isTerminated = false
+      actionGuard.isKillSwitchEnabled = false
+      ActionGuard.shared.resetKillSwitch()
+      loopAndKillGuard.resetKillSwitch()
+      coreSafetyGuard.deactivateKillSwitch()
+      OutsideControlBus.clearKillSwitch()
+      val msg = "সিস্টেম আবার সক্রিয় করা হয়েছে।"
+      pushLog("RESUME", "সিস্টেম", msg)
+      speak(msg)
+      return
+    }
+
+    if (
+      isTerminated ||
+        actionGuard.isKillSwitchEnabled ||
+        loopAndKillGuard.isStopped ||
+        coreSafetyGuard.isKillSwitchActive
+    ) {
+      val msg = "সিস্টেম TERMINATE অবস্থায় আছে। Dashboard থেকে বা 'আবার চালু' বলে Resume করুন।"
+      pushLog("TERMINATE", "গার্ড", msg)
+      speak(msg)
+      return
+    }
+
+    pendingConfirm?.let { pendingReq ->
+      if (lowerRaw == "হ্যাঁ" || lowerRaw == "yes" || lowerRaw.contains("অনুমোদন")) {
+        pendingConfirm = null
+        val dec = actionGuard.approve(pendingReq)
+        if (dec is MasterGuardDecision.Allow) {
+          val out = executeApprovedRequest(pendingReq)
+          pushLog("APPROVED", activeRole.banglaName, out)
+          speak(out)
+        }
+        return
+      } else if (lowerRaw == "না" || lowerRaw == "no" || lowerRaw.contains("বাতিল")) {
+        pendingConfirm = null
+        val msg = "অ্যাকশন বাতিল করা হয়েছে।"
+        pushLog("CANCELLED", activeRole.banglaName, msg)
+        speak(msg)
+        return
+      }
+    }
+
+    val (voiceOk, voiceReason) = voiceGuard.verify()
+    if (!voiceOk) {
+      pushLog("VOICE_LOCK", "গার্ড", voiceReason)
+      speak(voiceReason)
+      return
+    }
+
+    if (MasterAdultContentGuard.isBlocked(clean)) {
+      val msg = "১৮+ বা সংবেদনশীল কন্টেন্টে রিশা বা রিহাদ সাড়া দেবে না।"
+      pushLog("18+", "গার্ড", msg)
+      speak(msg)
+      return
+    }
+
+    activeRole = CharacterRole.detectFromText(clean, fallback = activeRole)
+    val name = activeRole.banglaName
+    if (!CharacterRole.hasWakeName(clean)) {
+      val msg = "আমাকে '$name' বলে ডাকিসনি কেন? আগে নাম ধরে ডাক, তারপর বলবো!"
+      pushLog("WAKE", name, msg)
+      speak(msg)
+      return
+    }
+
+    val lower = clean.lowercase(Locale.ROOT)
+    if (lower.contains("একা থাক") || lower.contains("চুপ থাক") || lower.contains("alone")) {
+      currentMood = EmotionalMood.SOLITUDE
+      val msg = "ঠিক আছে, আমি এখন একান্ত ও চুপচাপ থাকছি।"
+      pushLog("MOOD", name, msg)
+      speak(msg)
+      return
+    }
+
+    // ১. কল দেওয়া (নাম বা নম্বর)
+    if (lower.contains("কল দাও") || lower.contains("কল করো") || lower.contains("call ")) {
+      val targetRaw = clean.substringBefore("কল").substringAfter("আমার").trim()
+      val number = ContactResolver.findPhoneNumber(context, targetRaw)
+      if (number == null) {
+        val msg = "নম্বর পাওয়া যায়নি বা Contacts পারমিশন দেওয়া নেই। স্পষ্ট নম্বর বলুন।"
+        pushLog("CALL", name, msg)
+        speak(msg)
+        return
+      }
+      val req =
+        MasterAgentActionRequest(
+          type = MasterAgentActionType.MAKE_CALL,
+          source = MasterInputSource.USER_DIRECT,
+          target = number,
+          summary = "$number নম্বরে কল ডায়াল",
+          requiresConfirmation = true,
+        )
+      dispatchActionWithGuard(req) { out ->
+        pushLog("CALL", name, out)
+        speak(out)
+      }
+      return
+    }
+
+    // ২. মেসেজ দেওয়া (নাম বা নম্বর)
+    if (lower.contains("মেসেজ দাও") || lower.contains("মেসেজ পাঠাও") || lower.contains("sms")) {
+      if (!messageOption) {
+        val msg = "মেসেজ অপশন বন্ধ আছে। Dashboard থেকে চালু করুন।"
+        pushLog("MSG_OFF", name, msg)
+        speak(msg)
+        return
+      }
+      val targetRaw = clean.substringBefore("মেসেজ").substringAfter("আমার").trim()
+      val msgDelimiter =
+        listOf("মেসেজ দাও", "মেসেজ পাঠাও", "sms").firstOrNull { lower.contains(it) }
+      val body =
+        if (msgDelimiter != null) {
+          val idx = clean.indexOf(msgDelimiter, ignoreCase = true)
+          if (idx >= 0) clean.substring(idx + msgDelimiter.length).trim().ifBlank { "হ্যালো" }
+          else "হ্যালো"
+        } else {
+          "হ্যালো"
+        }
+      val number = ContactResolver.findPhoneNumber(context, targetRaw)
+      if (number == null) {
+        val msg = "মেসেজ পাঠানোর নম্বর বা কনট্যাক্ট পাওয়া যায়নি।"
+        pushLog("MSG", name, msg)
+        speak(msg)
+        return
+      }
+      val req =
+        MasterAgentActionRequest(
+          type = MasterAgentActionType.SEND_MESSAGE,
+          source = MasterInputSource.USER_DIRECT,
+          target = number,
+          payload = body,
+          summary = "$number নম্বরে মেসেজ: $body",
+          requiresConfirmation = true,
+        )
+      dispatchActionWithGuard(req) { out ->
+        pushLog("MSG", name, out)
+        speak(out)
+      }
+      return
+    }
+
+    // ৩. ওয়েবসাইট খোলা
+    val urlMatch =
+      Regex("(https?://\\S+|www\\.\\S+|[a-z0-9-]+\\.(com|org|net|io|bd|gov|edu)\\S*)")
+        .find(lower)
+        ?.value
+    if (urlMatch != null || lower.contains("ওয়েবসাইট") || lower.contains("website")) {
+      val url =
+        if (urlMatch != null) {
+          if (urlMatch.startsWith("http")) urlMatch else "https://$urlMatch"
+        } else {
+          val site =
+            lower
+              .substringBefore("ওয়েবসাইট")
+              .substringBefore("website")
+              .trim()
+              .split(" ")
+              .lastOrNull()
+              .orEmpty()
+          "https://${site.ifBlank { "google" }}.com"
+        }
+      val req =
+        MasterAgentActionRequest(
+          type = MasterAgentActionType.OPEN_URL,
+          source = MasterInputSource.USER_DIRECT,
+          target = url,
+          summary = "ওয়েবসাইট: $url",
+        )
+      dispatchActionWithGuard(req) { out ->
+        pushLog("WEB", name, out)
+        speak(out)
+      }
+      return
+    }
+
+    // ৪. গান বা ভিডিও প্লে
+    if (
+      lower.contains("গান") ||
+        lower.contains("সং") ||
+        lower.contains("song") ||
+        lower.contains("ভিডিও") ||
+        lower.contains("video")
+    ) {
+      val query =
+        clean
+          .replace("গান প্লে করো", "", ignoreCase = true)
+          .replace("সং প্লে করো", "", ignoreCase = true)
+          .replace("ভিডিও প্লে করো", "", ignoreCase = true)
+          .replace("প্লে করো", "", ignoreCase = true)
+          .trim()
+          .ifBlank { "bangla song" }
+      val ytUrl = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8")
+      val req =
+        MasterAgentActionRequest(
+          type = MasterAgentActionType.OPEN_URL,
+          source = MasterInputSource.USER_DIRECT,
+          target = ytUrl,
+          summary = "মিডিয়া: $query",
+        )
+      dispatchActionWithGuard(req) {
+        val msg = "\"$query\" প্লে করার জন্য ইউটিউব খুলে দিয়েছি।"
+        pushLog("MEDIA", name, msg)
+        speak(msg)
+      }
+      return
+    }
+
+    // ৫. সার্চ
+    if (
+      (lower.contains("সার্চ") || lower.contains("search")) &&
+        !lower.contains("সার্চ বক্স") &&
+        !lower.contains("লেখো") &&
+        !lower.contains("লিখো") &&
+        !lower.contains("টাইপ")
+    ) {
+      val q =
+        clean.substringBefore("সার্চ", clean).substringBefore("search", clean).trim().ifBlank {
+          clean
+        }
+      val searchUrl = "https://www.google.com/search?q=" + URLEncoder.encode(q, "UTF-8")
+      val req =
+        MasterAgentActionRequest(
+          type = MasterAgentActionType.OPEN_URL,
+          source = MasterInputSource.USER_DIRECT,
+          target = searchUrl,
+          summary = "সার্চ: $q",
+        )
+      dispatchActionWithGuard(req) {
+        val msg = "\"$q\" লিখে গুগলে সার্চ করে দিয়েছি।"
+        pushLog("SEARCH", name, msg)
+        speak(msg)
+      }
+      return
+    }
+
+    val strippedForParser = RihadRishaWakeMatcher.stripCharacterName(clean).ifBlank { clean }
+    val parsedCmd = CommandIntentParser.parse(strippedForParser)
+
+    // ৬. নেভিগেশন (Home / Back), স্ক্রল, অ্যাপ ওপেন, টাইপিং/সার্চ এবং ক্লিক/ট্যাপ
+    if (parsedCmd.intent == ParsedIntentType.NAVIGATE_HOME) {
+      val accService = AgentAccessibilityService.getInstance()
+      val msg =
+        when (val result = accService?.performSafeAction(SafeAction.HOME)) {
+          is SafeActionResult.Executed ->
+            if (result.succeeded) "হোম স্ক্রিনে ফিরে গেছি।"
+            else "হোম অ্যাকশন কাজ করেনি।"
+          is SafeActionResult.Denied -> result.reason
+          null -> "স্ক্রিন কন্ট্রোলের জন্য Accessibility Service চালু করুন।"
+        }
+      pushLog("HOME", name, msg)
+      speak(msg)
+      return
+    }
+
+    if (parsedCmd.intent == ParsedIntentType.OPEN_APP) {
+      val pkg = parsedCmd.parameter
+      if (pkg == "android.settings") {
+        context.startActivity(
+          Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        val msg = "Settings খুলে দিয়েছি।"
+        pushLog("APP", name, msg)
+        speak(msg)
+        return
+      }
+      if (pkg.isNotBlank()) {
+        val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (launch != null) {
+          launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(launch)
+          val msg = "${parsedCmd.target.ifBlank { pkg }} খুলে দিয়েছি।"
+          pushLog("APP", name, msg)
+          speak(msg)
+          return
+        }
+        if (pkg == "com.android.camera") {
+          val camIntent =
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          if (camIntent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(camIntent)
+            val msg = "ক্যামেরা খুলে দিয়েছি।"
+            pushLog("APP", name, msg)
+            speak(msg)
+            return
+          }
+        }
+      }
+      val msg = "${parsedCmd.target.ifBlank { "অ্যাপটি" }} ফোনে পাওয়া যায়নি।"
+      pushLog("APP", name, msg)
+      speak(msg)
+      return
+    }
+
+    if (parsedCmd.intent == ParsedIntentType.SCROLL_UP || parsedCmd.intent == ParsedIntentType.SCROLL_DOWN) {
+      when (val outcome = phaseOneExecutor.handleUtterance(strippedForParser)) {
+        is ActionOutcome.Success -> {
+          pushLog("CONTROL", name, outcome.replyBn)
+          speak(outcome.replyBn)
+        }
+        is ActionOutcome.Rejected -> {
+          pushLog("GUARD", name, outcome.reasonBn)
+          speak(outcome.reasonBn)
+        }
+        is ActionOutcome.NeedsConfirmation -> {
+          pendingConfirm =
+            MasterAgentActionRequest(
+              type =
+                if (outcome.request.type == com.example.multiagent.core.PhaseActionType.DIAL_CALL)
+                  MasterAgentActionType.MAKE_CALL
+                else MasterAgentActionType.SEND_MESSAGE,
+              source = MasterInputSource.USER_DIRECT,
+              target = outcome.request.target,
+              payload = outcome.request.payload,
+              summary = outcome.request.summaryBn,
+              requiresConfirmation = true,
+            )
+          pushLog("CONFIRM", name, outcome.promptBn)
+          speak(outcome.promptBn)
+        }
+      }
+      return
+    }
+
+    if (parsedCmd.intent == ParsedIntentType.NAVIGATE_BACK) {
+      when (val res = voiceCommandController.parseAndRoute("back")) {
+        is CommandExecutionResult.Done -> {
+          pushLog("CONTROL", name, res.spokenReplyBn)
+          speak(res.spokenReplyBn)
+        }
+        is CommandExecutionResult.StoppedOrBlocked -> {
+          pushLog("GUARD", name, res.reasonBn)
+          speak(res.reasonBn)
+        }
+        is CommandExecutionResult.AskConfirmation -> Unit
+      }
+      return
+    }
+
+    if (parsedCmd.intent == ParsedIntentType.TYPE_OR_SEARCH) {
+      val txt = parsedCmd.parameter.ifBlank {
+        ContinuousVoiceForegroundService.extractTypingPayload(clean) ?: strippedForParser
+      }
+      if (parsedCmd.target == "search_box" &&
+        AgentAccessibilityService.getInstance()?.typeIntoFocusedInput(txt) != true
+      ) {
+        val searchUrl = "https://www.google.com/search?q=" + URLEncoder.encode(txt, "UTF-8")
+        val req =
+          MasterAgentActionRequest(
+            type = MasterAgentActionType.OPEN_URL,
+            source = MasterInputSource.USER_DIRECT,
+            target = searchUrl,
+            summary = "সার্চ: $txt",
+          )
+        dispatchActionWithGuard(req) {
+          val msg = "\"$txt\" লিখে গুগলে সার্চ করে দিয়েছি।"
+          pushLog("SEARCH", name, msg)
+          speak(msg)
+        }
+      } else {
+        val req =
+          MasterAgentActionRequest(
+            type = MasterAgentActionType.TYPE_TEXT,
+            source = MasterInputSource.USER_DIRECT,
+            target = parsedCmd.target,
+            payload = txt,
+            summary = "টাইপ: $txt",
+          )
+        dispatchActionWithGuard(req) { out ->
+          pushLog("TYPE", name, out)
+          speak(out)
+        }
+      }
+      return
+    }
+
+    if (parsedCmd.intent == ParsedIntentType.CLICK_TARGET) {
+      val targetLabel =
+        parsedCmd.target.ifBlank { ContinuousVoiceForegroundService.extractClickTarget(clean) ?: "" }
+      val req =
+        MasterAgentActionRequest(
+          type = MasterAgentActionType.CLICK_UI,
+          source = MasterInputSource.USER_DIRECT,
+          target = targetLabel,
+          summary = "ক্লিক: $targetLabel",
+        )
+      dispatchActionWithGuard(req) { out ->
+        pushLog("CLICK", name, out)
+        speak(out)
+      }
+      return
+    }
+
+    // ৭. সাধারণ কথোপকথন: ইউজারের সেভ করা API Key দিয়ে রিয়েল কল, অথবা Gemini Key না থাকলে Firebase AI fallback
+    currentMood =
+      if (lower.contains("ভুলে") || lower.contains("অভিমান") || lower.contains("miss")) {
+        EmotionalMood.SULK
+      } else {
+        EmotionalMood.CALM
+      }
+
+    val currentKey = apiKeys[activeProvider].orEmpty().trim()
+    val sysPrompt =
+      "তুমি ${activeRole.banglaName}, একজন বাংলাভাষী AI সঙ্গী। বর্তমান মুড: ${currentMood.label}। সংক্ষিপ্ত, স্বাভাবিক ও সহায়ক বাংলায় উত্তর দাও।"
+
+    scope.launch {
+      if (currentKey.isNotEmpty()) {
+        val res =
+          if (activeProvider == AiProviderOption.GEMINI) {
+            voiceEngine.askGeminiForVoice(
+              userVoiceText = clean,
+              roleName = name,
+              moodLabel = currentMood.label,
+            )
+          } else {
+            AiNetworkClient.generateCompanionReply(activeProvider, currentKey, sysPrompt, clean)
+          }
+        res
+          .onSuccess { aiReply ->
+            pushLog(activeProvider.displayName, name, aiReply)
+            speak(aiReply)
+          }
+          .onFailure { err ->
+            val fallbackMsg = err.message ?: "AI সার্ভারে সংযোগ করা যায়নি।"
+            pushLog("API_ERR", name, fallbackMsg)
+            speak(fallbackMsg)
+          }
+      } else if (activeProvider == AiProviderOption.GEMINI) {
+        val firebaseReply =
+          runCatching {
+            firebaseAiAssistant.streamReply(
+              userMessage = "তুমি এখন ${activeRole.banglaName}। মুড: ${currentMood.label}। $clean",
+              persona =
+                if (activeRole == CharacterRole.RISHA) AgentPersona.CUTE_ROMANTIC
+                else AgentPersona.CALM_STRATEGIST,
+              userName = "",
+              pinnedMemory = "চরিত্র: ${activeRole.banglaName}",
+              currentPackage = null,
+              onPartialText = {},
+            )
+          }
+        firebaseReply
+          .onSuccess { aiReply ->
+            if (aiReply.isNotBlank()) {
+              pushLog("Firebase AI", name, aiReply)
+              speak(aiReply)
+            } else {
+              val msg = "Google Gemini-এর উত্তর পাওয়া যায়নি। Settings থেকে Key দিন।"
+              pushLog("API_ERR", name, msg)
+              speak(msg)
+            }
+          }
+          .onFailure {
+            val msg =
+              "${activeProvider.displayName}-এর API Key সেভ করা নেই। Settings থেকে কী বসান।"
+            pushLog("API_ERR", name, msg)
+            speak(msg)
+          }
+      } else {
+        val msg = "${activeProvider.displayName}-এর API Key সেভ করা নেই। Settings থেকে কী বসান।"
+        pushLog("API_ERR", name, msg)
+        speak(msg)
+      }
+    }
+  }
+
+  wakeListener = remember {
+    HandsFreeWakeListener(
+      context = context,
+      onStateText = { handsFreeStatus = it },
+      onWakeCommand = { spokenCmd -> handleCommand(spokenCmd) },
+    )
+  }
+
+  voiceCycleManager = remember {
+    AssistantVoiceCycleManager(
+      context = context,
+      scope = scope,
+      geminiEngine = voiceEngine,
+      onUiUpdate = { next -> voiceTurnUi = next },
+      onSpokenCommandHandled = { spoken ->
+        val prefixed =
+          if (CharacterRole.hasWakeName(spoken)) spoken else "${activeRole.banglaName} $spoken"
+        handleCommand(prefixed)
+        true
+      },
+    )
+  }
+
+  var pendingBgVoiceStart by remember { mutableStateOf(false) }
+  var pendingOutsideControlStart by remember { mutableStateOf(false) }
+
+  val permissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+      results ->
+      val micGranted = results[Manifest.permission.RECORD_AUDIO] == true
+      if (micGranted) {
+        if (pendingOutsideControlStart) {
+          pendingOutsideControlStart = false
+          OutsideControlForegroundService.startOutsideControl(context)
+          pushLog("OUTSIDE", "সিস্টেম", "Outside Control নোটিফিকেশন বার চালু হয়েছে।")
+          speak("আউটসাইড কন্ট্রোল চালু হয়েছে।")
+        } else if (pendingBgVoiceStart) {
+          pendingBgVoiceStart = false
+          handsFreeOn = false
+          wakeListener.setEnabled(false)
+          voiceCycleManager.stopAllVoice()
+          ContinuousVoiceForegroundService.startService(context)
+          speak("ব্যাকগ্রাউন্ড ভয়েস সার্ভিস চালু হয়েছে।")
+        } else {
+          ContinuousVoiceForegroundService.stopService(context)
+          handsFreeOn = false
+          wakeListener.setEnabled(false)
+          voiceCycleManager.startListening(roleName = activeRole.banglaName)
+        }
+      } else {
+        pendingBgVoiceStart = false
+        pendingOutsideControlStart = false
+        handsFreeStatus = "মাইক্রোফোন পারমিশন দেওয়া হয়নি।"
+        speak("মাইক্রোফোন পারমিশন ছাড়া ভয়েস কন্ট্রোল চালু হবে না।")
+      }
+    }
+
+  LaunchedEffect(Unit) {
+    ContinuousVoiceForegroundService.recognizedCommands.collect { spoken ->
+      handleCommand(spoken)
+    }
+  }
+
+  DisposableEffect(Unit) {
+    OutsideControlBus.onListenRequested = {
+      isTerminated = false
+      actionGuard.isKillSwitchEnabled = false
+      ActionGuard.shared.resetKillSwitch()
+      loopAndKillGuard.resetKillSwitch()
+      coreSafetyGuard.deactivateKillSwitch()
+      handsFreeOn = false
+      wakeListener.setEnabled(false)
+      voiceCycleManager.stopAllVoice()
+      pushLog("OUTSIDE_LISTEN", "সিস্টেম", "Outside Control থেকে ভয়েস লিসেনিং চালু।")
+    }
+    OutsideControlBus.onKillSwitchTriggered = {
+      isTerminated = true
+      actionGuard.isKillSwitchEnabled = true
+      ActionGuard.shared.engageKillSwitch("Outside control kill switch")
+      loopAndKillGuard.tripKillSwitch()
+      coreSafetyGuard.activateKillSwitch()
+      handsFreeOn = false
+      wakeListener.setEnabled(false)
+      voiceCycleManager.stopAllVoice()
+      ContinuousVoiceForegroundService.stopService(context)
+      voiceEngine.stopVoice()
+      pushLog("OUTSIDE_KILL", "গার্ড", "Outside Kill Switch চালু — সব অ্যাকশন বন্ধ।")
+    }
+    onDispose {
+      OutsideControlBus.onListenRequested = null
+      OutsideControlBus.onKillSwitchTriggered = null
+      wakeListener.setEnabled(false)
+      voiceCycleManager.release()
+    }
+  }
+
+  Scaffold(
+    modifier = Modifier.fillMaxSize(),
+    contentWindowInsets = WindowInsets.safeDrawing,
+    containerColor = MaterialTheme.colorScheme.background,
+    bottomBar = {
+      NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        AppTab.entries.forEach { tab ->
+          NavigationBarItem(
+            selected = selectedTab == tab,
+            onClick = { selectedTab = tab },
+            icon = { Icon(tab.icon, contentDescription = tab.title) },
+            label = { Text(tab.title) },
+            modifier = Modifier.testTag(tab.testTag),
+          )
+        }
+      }
+    },
+  ) { pad ->
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              listOf(
+                MaterialTheme.colorScheme.background,
+                MaterialTheme.colorScheme.surface,
+              )
+            )
+          )
+          .padding(pad),
+      contentAlignment = Alignment.TopCenter,
+    ) {
+      Box(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
+        when (selectedTab) {
+          AppTab.HANDS_FREE -> {
+            val hasMicPermission =
+              ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            val modeBadge =
+              when {
+                isTerminated ||
+                  actionGuard.isKillSwitchEnabled ||
+                  loopAndKillGuard.isStopped ||
+                  coreSafetyGuard.isKillSwitchActive -> ScreenModeBadge.PAUSED
+                isSpeaking || voiceTurnUi.isThinking -> ScreenModeBadge.EXECUTING
+                voiceTurnUi.isListening || handsFreeOn || bgVoiceServiceRunning ->
+                  ScreenModeBadge.LISTENING
+                else -> ScreenModeBadge.IDLE
+              }
+            val recentActions =
+              logs.map {
+                ShortActionEntry(
+                  title = "${it.sender} [${it.tag}]",
+                  detail = it.message,
+                )
+              }
+            val missingPermissionText =
+              when {
+                !hasMicPermission -> "ভয়েস কন্ট্রোলের জন্য মাইক্রোফোন পারমিশন চালু নেই"
+                !serviceConnected -> "স্ক্রিন কন্ট্রোলের জন্য Accessibility Service চালু করুন"
+                else -> null
+              }
+            val resolvedStatusHint =
+              when {
+                modeBadge == ScreenModeBadge.PAUSED ->
+                  "Kill Switch চালু — Resume করতে 'আবার চালু' বলুন বা Dashboard খুলুন"
+                voiceTurnUi.isListening -> "শুনছে... সরাসরি আপনার কমান্ড বা প্রশ্ন বলুন"
+                voiceTurnUi.isThinking -> "চিন্তা করছে / প্রক্রিয়া চলছে..."
+                !voiceTurnUi.errorText.isNullOrBlank() -> voiceTurnUi.errorText!!
+                outsideControlState.isServiceRunning && !handsFreeOn ->
+                  "Outside Control চালু: ${outsideControlState.statusText}"
+                bgVoiceServiceRunning && !handsFreeOn ->
+                  "ব্যাকগ্রাউন্ড ভয়েস সার্ভিস চালু আছে..."
+                else -> handsFreeStatus
+              }
+            val isAnyKilled =
+              isTerminated ||
+                actionGuard.isKillSwitchEnabled ||
+                loopAndKillGuard.isStopped ||
+                coreSafetyGuard.isKillSwitchActive
+            val buttonState =
+              VoiceButtonUiState(
+                canListen = hasMicPermission && !isAnyKilled,
+                disabledReason =
+                  when {
+                    !hasMicPermission -> "মাইক্রোফোন পারমিশন চালু নেই"
+                    isAnyKilled -> "Kill Switch চালু — Resume করুন"
+                    else -> null
+                  },
+                isListening =
+                  voiceTurnUi.isListening ||
+                    handsFreeOn ||
+                    bgVoiceServiceRunning ||
+                    outsideControlState.isListening,
+                isBusyExecuting = isSpeaking || voiceTurnUi.isThinking,
+                hasActiveBackgroundOrAction =
+                  voiceTurnUi.isListening ||
+                    voiceTurnUi.isThinking ||
+                    handsFreeOn ||
+                    bgVoiceServiceRunning ||
+                    outsideControlState.isServiceRunning ||
+                    isSpeaking,
+                isKilled = isAnyKilled,
+                hasPendingConfirm = pendingConfirm != null,
+                isConfirmSubmitting = isConfirmSubmitting,
+                isOutsideControlActive = outsideControlState.isServiceRunning,
+                hasPermissionIssue = !hasMicPermission || !serviceConnected,
+              )
+            val displayTranscript =
+              if (voiceTurnUi.isListening && voiceTurnUi.heardText.isNotBlank()) {
+                voiceTurnUi.heardText
+              } else {
+                latestTranscript
+              }
+            TopToBottomAssistantScreen(
+              modeBadge = modeBadge,
+              characterLabel = activeRole.banglaName,
+              characterActivityText =
+                when (modeBadge) {
+                  ScreenModeBadge.LISTENING -> "শুনছে"
+                  ScreenModeBadge.EXECUTING -> if (voiceTurnUi.isThinking) "ভাবছে" else "কথা বলছে"
+                  ScreenModeBadge.PAUSED -> "বিরতি / বন্ধ"
+                  ScreenModeBadge.IDLE -> currentMood.label
+                },
+              statusHintLine = resolvedStatusHint,
+              liveTranscript = displayTranscript,
+              recentActions = recentActions,
+              missingPermissionText = missingPermissionText,
+              onFixPermissionClick = {
+                if (!hasMicPermission) {
+                  pendingBgVoiceStart = false
+                  permissionLauncher.launch(
+                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+                  )
+                } else {
+                  context.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  )
+                }
+              },
+              onOpenHistoryClick = { selectedTab = AppTab.CHAT },
+              onOpenSettingsClick = { selectedTab = AppTab.SETTINGS },
+              onMicClick = {
+                if (voiceTurnUi.isListening || handsFreeOn) {
+                  handsFreeOn = false
+                  wakeListener.setEnabled(false)
+                  voiceCycleManager.stopAllVoice()
+                } else if (hasMicPermission) {
+                  isTerminated = false
+                  actionGuard.isKillSwitchEnabled = false
+                  ActionGuard.shared.resetKillSwitch()
+                  loopAndKillGuard.resetKillSwitch()
+                  coreSafetyGuard.deactivateKillSwitch()
+                  OutsideControlBus.clearKillSwitch()
+                  ContinuousVoiceForegroundService.stopService(context)
+                  handsFreeOn = false
+                  wakeListener.setEnabled(false)
+                  voiceCycleManager.startListening(roleName = activeRole.banglaName)
+                } else {
+                  pendingBgVoiceStart = false
+                  permissionLauncher.launch(
+                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+                  )
+                }
+              },
+              onKillSwitchClick = {
+                isTerminated = true
+                actionGuard.isKillSwitchEnabled = true
+                ActionGuard.shared.engageKillSwitch("Home kill switch button")
+                loopAndKillGuard.tripKillSwitch()
+                coreSafetyGuard.activateKillSwitch()
+                handsFreeOn = false
+                wakeListener.setEnabled(false)
+                voiceCycleManager.stopAllVoice()
+                ContinuousVoiceForegroundService.stopService(context)
+                OutsideControlBus.triggerKillSwitch()
+                voiceEngine.stopVoice()
+                pushLog("TERMINATE", "সিস্টেম", "Kill Switch সক্রিয় করা হয়েছে।")
+              },
+              voiceButtonState = buttonState,
+              onOpenOverviewClick = { selectedTab = AppTab.DASHBOARD },
+              onConfirmPendingClick = {
+                val reqToRun = pendingConfirm
+                if (reqToRun != null && !isConfirmSubmitting) {
+                  isConfirmSubmitting = true
+                  val dec = actionGuard.approve(reqToRun)
+                  pendingConfirm = null
+                  if (dec is MasterGuardDecision.Allow) {
+                    val out = executeApprovedRequest(reqToRun)
+                    pushLog("APPROVED", activeRole.banglaName, out)
+                    speak(out)
+                  }
+                  isConfirmSubmitting = false
+                }
+              },
+              onCancelPendingClick = {
+                pendingConfirm = null
+                isConfirmSubmitting = false
+                val msg = "অ্যাকশন বাতিল করা হয়েছে।"
+                pushLog("CANCELLED", activeRole.banglaName, msg)
+                speak(msg)
+              },
+            )
+          }
+
+          AppTab.CHAT ->
+            ChatTabContent(
+              activeRole = activeRole,
+              isSpeaking = isSpeaking,
+              logs = logs,
+              commandText = commandText,
+              onSelectRole = { activeRole = it },
+              onCommandTextChange = { commandText = it },
+              onSendCommand = {
+                val text = commandText
+                commandText = ""
+                handleCommand(text)
+              },
+            )
+
+          AppTab.DASHBOARD ->
+            DashboardTabContent(
+              serviceConnected = serviceConnected,
+              bgVoiceServiceRunning = bgVoiceServiceRunning,
+              outsideControlRunning = outsideControlState.isServiceRunning,
+              outsideControlStatus = outsideControlState.statusText,
+              voiceScore = voiceScore,
+              ownerPhrase = ownerPhrase,
+              overviewConfirmEnabled = overviewConfirmEnabled,
+              messageOption = messageOption,
+              notificationPerm = notificationPerm,
+              isTerminated = isTerminated,
+              onToggleBgVoiceService = { enable ->
+                if (enable) {
+                  val hasMic =
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                      PackageManager.PERMISSION_GRANTED
+                  val hasNotif =
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                      ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                      ) == PackageManager.PERMISSION_GRANTED
+                  if (hasMic && hasNotif) {
+                    handsFreeOn = false
+                    wakeListener.setEnabled(false)
+                    voiceCycleManager.stopAllVoice()
+                    ContinuousVoiceForegroundService.startService(context)
+                    speak("ব্যাকগ্রাউন্ড ভয়েস সার্ভিস চালু হয়েছে।")
+                  } else {
+                    pendingBgVoiceStart = true
+                    pendingOutsideControlStart = false
+                    val perms = buildList {
+                      add(Manifest.permission.RECORD_AUDIO)
+                      add(Manifest.permission.READ_CONTACTS)
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        add(Manifest.permission.POST_NOTIFICATIONS)
+                      }
+                    }
+                    permissionLauncher.launch(perms.toTypedArray())
+                  }
+                } else {
+                  ContinuousVoiceForegroundService.stopService(context)
+                  speak("ব্যাকগ্রাউন্ড ভয়েস সার্ভিস বন্ধ করা হয়েছে।")
+                }
+              },
+              onToggleOutsideControl = { enable ->
+                if (enable) {
+                  val hasMic =
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                      PackageManager.PERMISSION_GRANTED
+                  val hasNotif =
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                      ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                      ) == PackageManager.PERMISSION_GRANTED
+                  if (hasMic && hasNotif) {
+                    OutsideControlForegroundService.startOutsideControl(context)
+                    pushLog("OUTSIDE", "সিস্টেম", "Outside Control নোটিফিকেশন বার চালু হয়েছে।")
+                    speak("আউটসাইড কন্ট্রোল চালু হয়েছে।")
+                  } else {
+                    pendingOutsideControlStart = true
+                    pendingBgVoiceStart = false
+                    val perms = buildList {
+                      add(Manifest.permission.RECORD_AUDIO)
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        add(Manifest.permission.POST_NOTIFICATIONS)
+                      }
+                    }
+                    permissionLauncher.launch(perms.toTypedArray())
+                  }
+                } else {
+                  OutsideControlForegroundService.stopOutsideControl(context)
+                  pushLog("OUTSIDE", "সিস্টেম", "Outside Control বন্ধ করা হয়েছে।")
+                  speak("আউটসাইড কন্ট্রোল বন্ধ করা হয়েছে।")
+                }
+              },
+              onVoiceScoreChange = {
+                voiceScore = it
+                voiceGuard.currentMatchScore = it
+              },
+              onOwnerPhraseChange = {
+                ownerPhrase = it
+                voiceGuard.enrolledPhrase = it
+              },
+              onOverviewConfirmChange = { overviewConfirmEnabled = it },
+              onMessageOptionChange = { messageOption = it },
+              onNotificationPermChange = {
+                notificationPerm = it
+                if (it) {
+                  context.startActivity(
+                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  )
+                }
+              },
+              onOpenAccessibilitySettings = {
+                context.startActivity(
+                  Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+              },
+              onToggleTerminate = { terminate ->
+                isTerminated = terminate
+                actionGuard.isKillSwitchEnabled = terminate
+                if (terminate) {
+                  ActionGuard.shared.engageKillSwitch("Dashboard terminate toggle")
+                  loopAndKillGuard.tripKillSwitch()
+                  coreSafetyGuard.activateKillSwitch()
+                  handsFreeOn = false
+                  wakeListener.setEnabled(false)
+                  voiceCycleManager.stopAllVoice()
+                  ContinuousVoiceForegroundService.stopService(context)
+                  OutsideControlBus.triggerKillSwitch()
+                  voiceEngine.stopVoice()
+                  pushLog("TERMINATE", "সিস্টেম", "TERMINATE সক্রিয় করা হয়েছে।")
+                } else {
+                  ActionGuard.shared.resetKillSwitch()
+                  loopAndKillGuard.resetKillSwitch()
+                  coreSafetyGuard.deactivateKillSwitch()
+                  OutsideControlBus.clearKillSwitch()
+                  pushLog("RESUME", "সিস্টেম", "সিস্টেম আবার চালু হয়েছে।")
+                }
+              },
+            )
+
+          AppTab.SETTINGS ->
+            SettingsTabContent(
+              activeProvider = activeProvider,
+              apiKeys = apiKeys,
+              onSelectProvider = { opt ->
+                activeProvider = opt
+                keyRepo.saveActiveProvider(opt)
+              },
+              onUpdateKey = { opt, key ->
+                apiKeys[opt] = key
+                if (key.isNotBlank()) activeProvider = opt
+              },
+              onOpenKeyPortal = { url ->
+                runCatching {
+                  context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  )
+                }
+              },
+              onSaveSettings = {
+                keyRepo.saveActiveProvider(activeProvider)
+                AiProviderOption.entries.forEach { opt ->
+                  keyRepo.saveKey(opt, apiKeys[opt].orEmpty())
+                }
+              },
+            )
+        }
+      }
+    }
+
+    val req = pendingConfirm
+    if (req != null) {
+      AlertDialog(
+        onDismissRequest = { pendingConfirm = null },
+        icon = {
+          Icon(
+            imageVector = Icons.Filled.Security,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        },
+        title = { Text("অ্যাকশন অনুমোদন") },
+        text = { Text(req.summary) },
+        confirmButton = {
+          TextButton(
+            onClick = {
+              val dec = actionGuard.approve(req)
+              pendingConfirm = null
+              if (dec is MasterGuardDecision.Allow) {
+                val out = executeApprovedRequest(req)
+                pushLog("APPROVED", activeRole.banglaName, out)
+                speak(out)
+              }
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_action_approve"),
+          ) {
+            Text("অনুমোদন")
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { pendingConfirm = null },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_action_cancel"),
+          ) {
+            Text("বাতিল")
+          }
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun ChatTabContent(
+  activeRole: CharacterRole,
+  isSpeaking: Boolean,
+  logs: List<MasterChatEntry>,
+  commandText: String,
+  onSelectRole: (CharacterRole) -> Unit,
+  onCommandTextChange: (String) -> Unit,
+  onSendCommand: () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxSize().padding(14.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      FilterChip(
+        selected = activeRole == CharacterRole.RISHA,
+        onClick = { onSelectRole(CharacterRole.RISHA) },
+        label = { Text("রিশা (মেয়ে)") },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("role_chip_risha"),
+      )
+      FilterChip(
+        selected = activeRole == CharacterRole.RIHAD,
+        onClick = { onSelectRole(CharacterRole.RIHAD) },
+        label = { Text("রিহাদ (ছেলে)") },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("role_chip_rihad"),
+      )
+    }
+
+    RihadOrRishaStage(
+      gender = activeRole.voiceGender,
+      activity = if (isSpeaking) CharacterActivity.TALKING else CharacterActivity.IDLE,
+      tier = RenderTier.HIGH_2K,
+      isSpeaking = isSpeaking,
+      modifier = Modifier.fillMaxWidth().height(120.dp),
+    )
+
+    Surface(
+      color = MaterialTheme.colorScheme.surface,
+      shape = MaterialTheme.shapes.medium,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+      modifier = Modifier.fillMaxWidth().weight(1f),
+    ) {
+      LazyColumn(
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        items(logs) { item ->
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "${item.sender} [${item.tag}]",
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelSmall,
+              )
+              Text(
+                text = item.message,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedTextField(
+        value = commandText,
+        onValueChange = onCommandTextChange,
+        placeholder = { Text("রিশা বা রিহাদকে কমান্ড দিন...") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { onSendCommand() }),
+        modifier = Modifier.weight(1f).testTag("chat_input_field"),
+      )
+      IconButton(
+        onClick = onSendCommand,
+        modifier = Modifier.size(48.dp).testTag("chat_send_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.Send,
+          contentDescription = "পাঠান",
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DashboardTabContent(
+  serviceConnected: Boolean,
+  bgVoiceServiceRunning: Boolean,
+  outsideControlRunning: Boolean,
+  outsideControlStatus: String,
+  voiceScore: Float,
+  ownerPhrase: String,
+  overviewConfirmEnabled: Boolean,
+  messageOption: Boolean,
+  notificationPerm: Boolean,
+  isTerminated: Boolean,
+  onToggleBgVoiceService: (Boolean) -> Unit,
+  onToggleOutsideControl: (Boolean) -> Unit,
+  onVoiceScoreChange: (Float) -> Unit,
+  onOwnerPhraseChange: (String) -> Unit,
+  onOverviewConfirmChange: (Boolean) -> Unit,
+  onMessageOptionChange: (Boolean) -> Unit,
+  onNotificationPermChange: (Boolean) -> Unit,
+  onOpenAccessibilitySettings: () -> Unit,
+  onToggleTerminate: (Boolean) -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(
+      text = "Dashboard & Guards",
+      color = MaterialTheme.colorScheme.onBackground,
+      style = MaterialTheme.typography.headlineSmall,
+      fontWeight = FontWeight.Bold,
+    )
+
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "AccessibilityService: ${if (serviceConnected) "যুক্ত আছে" else "বন্ধ আছে"}",
+          color =
+            if (serviceConnected) MaterialTheme.colorScheme.tertiary
+            else MaterialTheme.colorScheme.primary,
+          style = MaterialTheme.typography.titleSmall,
+        )
+        OutlinedTextField(
+          value = ownerPhrase,
+          onValueChange = onOwnerPhraseChange,
+          label = { Text("মালিকের ভয়েস ফ্রেজ") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("owner_phrase_input"),
+        )
+        Text(
+          text = "ইউজার ভয়েস ম্যাচ স্কোর: ${"%.2f".format(voiceScore)}",
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Slider(
+          value = voiceScore,
+          onValueChange = onVoiceScoreChange,
+          valueRange = 0f..1f,
+          modifier = Modifier.testTag("voice_score_slider"),
+        )
+      }
+    }
+
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+          Text("ব্যাকগ্রাউন্ড ভয়েস সার্ভিস", color = MaterialTheme.colorScheme.onSurface)
+          Switch(
+            checked = bgVoiceServiceRunning,
+            onCheckedChange = onToggleBgVoiceService,
+            modifier = Modifier.testTag("background_voice_service_switch"),
+          )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("আউটসাইড কন্ট্রোল ও নোটিফিকেশন", color = MaterialTheme.colorScheme.onSurface)
+            Text(
+              text = outsideControlStatus,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.labelSmall,
+            )
+          }
+          Switch(
+            checked = outsideControlRunning,
+            onCheckedChange = onToggleOutsideControl,
+            modifier = Modifier.testTag("outside_control_service_switch"),
+          )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+          Text("অ্যাকশন ওভারভিউ কনফার্মেশন", color = MaterialTheme.colorScheme.onSurface)
+          Switch(
+            checked = overviewConfirmEnabled,
+            onCheckedChange = onOverviewConfirmChange,
+            modifier = Modifier.testTag("overview_confirm_switch"),
+          )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+          Text("মেসেজ অপশন", color = MaterialTheme.colorScheme.onSurface)
+          Switch(
+            checked = messageOption,
+            onCheckedChange = onMessageOptionChange,
+            modifier = Modifier.testTag("message_option_switch"),
+          )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+          Text("নোটিফিকেশন অপশন", color = MaterialTheme.colorScheme.onSurface)
+          Switch(
+            checked = notificationPerm,
+            onCheckedChange = onNotificationPermChange,
+            modifier = Modifier.testTag("notification_option_switch"),
+          )
+        }
+        OutlinedButton(
+          onClick = onOpenAccessibilitySettings,
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("accessibility_settings_button"),
+        ) {
+          Text("Accessibility Settings খুলুন")
+        }
+      }
+    }
+
+    if (!isTerminated) {
+      Button(
+        onClick = { onToggleTerminate(true) },
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("kill_switch_button"),
+      ) {
+        Text("TERMINATE (সব বন্ধ করুন)", fontWeight = FontWeight.Bold)
+      }
+    } else {
+      Button(
+        onClick = { onToggleTerminate(false) },
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.tertiary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+          ),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("kill_switch_button"),
+      ) {
+        Text("RESUME SYSTEM", fontWeight = FontWeight.Bold)
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsTabContent(
+  activeProvider: AiProviderOption,
+  apiKeys: Map<AiProviderOption, String>,
+  onSelectProvider: (AiProviderOption) -> Unit,
+  onUpdateKey: (AiProviderOption, String) -> Unit,
+  onOpenKeyPortal: (String) -> Unit,
+  onSaveSettings: () -> Unit,
+) {
+  var revealKeys by remember { mutableStateOf(false) }
+  var dropdownOpen by remember { mutableStateOf(false) }
+  var savedBanner by remember { mutableStateOf<String?>(null) }
+
+  Column(
+    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+      Text(
+        text = "AI Companion Settings",
+        color = MaterialTheme.colorScheme.onBackground,
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+      )
+      TextButton(
+        onClick = { revealKeys = !revealKeys },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("toggle_key_visibility_button"),
+      ) {
+        Text(if (revealKeys) "কী লুকান" else "কী দেখুন")
+      }
+    }
+
+    Box(Modifier.fillMaxWidth()) {
+      OutlinedButton(
+        onClick = { dropdownOpen = true },
+        modifier =
+          Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("provider_selector_button"),
+      ) {
+        Text("Active AI Provider: ${activeProvider.displayName}")
+      }
+      DropdownMenu(expanded = dropdownOpen, onDismissRequest = { dropdownOpen = false }) {
+        AiProviderOption.entries.forEach { opt ->
+          DropdownMenuItem(
+            text = { Text(opt.displayName) },
+            onClick = {
+              onSelectProvider(opt)
+              dropdownOpen = false
+            },
+          )
+        }
+      }
+    }
+
+    AiProviderOption.entries.forEach { opt ->
+      Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        border =
+          BorderStroke(
+            width = 1.dp,
+            color =
+              if (activeProvider == opt) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outline,
+          ),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = opt.labelText,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall,
+          )
+          OutlinedTextField(
+            value = apiKeys[opt].orEmpty(),
+            onValueChange = { onUpdateKey(opt, it) },
+            placeholder = { Text(opt.placeholder) },
+            visualTransformation =
+              if (revealKeys) VisualTransformation.None else PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("api_key_input_${opt.name.lowercase()}"),
+          )
+          OutlinedButton(
+            onClick = { onOpenKeyPortal(opt.apiKeyUrl) },
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("get_key_button_${opt.name.lowercase()}"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(opt.keyPageButtonText, style = MaterialTheme.typography.bodySmall)
+          }
+        }
+      }
+    }
+
+    savedBanner?.let {
+      Text(
+        text = it,
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.bodySmall,
+      )
+    }
+
+    Button(
+      onClick = {
+        onSaveSettings()
+        savedBanner = "সব সেটিংস সংরক্ষিত হয়েছে (${activeProvider.displayName})।"
+      },
+      modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save_settings_button"),
+    ) {
+      Text("Save Settings")
+    }
+  }
+}
