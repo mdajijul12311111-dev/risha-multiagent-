@@ -72,6 +72,16 @@
             android:name="com.example.multiagent.outside.OutsideControlForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name="com.example.multiagent.step3.OutsideVoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
+            android:name="com.example.multiagent.outside.DualOutsideControlService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 
 </manifest>

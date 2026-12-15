@@ -37,6 +37,8 @@ import com.example.multiagent.ui.buttons.KillSwitchControlButton
 import com.example.multiagent.ui.buttons.ListenControlButton
 import com.example.multiagent.ui.buttons.OverviewNavigationChipButton
 import com.example.multiagent.ui.buttons.VoiceButtonUiState
+import com.example.multiagent.ui.status.ClarityStatusBannerCard
+import com.example.multiagent.ui.status.ClarityStatusUi
 
 enum class ScreenModeBadge(val label: String) {
   IDLE("Idle"),
@@ -78,6 +80,7 @@ fun TopToBottomAssistantScreen(
   onOpenOverviewClick: () -> Unit = onOpenSettingsClick,
   onConfirmPendingClick: () -> Unit = {},
   onCancelPendingClick: () -> Unit = {},
+  clarityStatusUi: ClarityStatusUi? = null,
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -193,6 +196,10 @@ fun TopToBottomAssistantScreen(
       }
     }
 
+    if (clarityStatusUi != null) {
+      ClarityStatusBannerCard(ui = clarityStatusUi)
+    }
+
     // ৩. কমান্ড ও অ্যাকশন লগ কার্ড (মাঝের অংশ: লাইভ ট্রান্সক্রিপ্ট + শেষ ৩টি কাজ)
     Surface(
       color = MaterialTheme.colorScheme.surface,
@@ -245,8 +252,8 @@ fun TopToBottomAssistantScreen(
       }
     }
 
-    // ৪. পারমিশন অ্যালার্ট বার (শুধু প্রয়োজন হলে দেখা যাবে)
-    if (!missingPermissionText.isNullOrBlank()) {
+    // ৪. পারমিশন অ্যালার্ট বার (শুধু clarityStatusUi না থাকলে ও প্রয়োজন হলে দেখা যাবে)
+    if (clarityStatusUi == null && !missingPermissionText.isNullOrBlank()) {
       Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         shape = MaterialTheme.shapes.medium,

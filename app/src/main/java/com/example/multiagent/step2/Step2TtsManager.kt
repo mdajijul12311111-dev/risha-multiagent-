@@ -1,0 +1,138 @@
+package com.example.multiagent.step2
+
+import android.content.Context
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
+
+enum class VoiceProfile(val labelBn: String) {
+  FEMALE("মেয়ে ভয়েস"),
+  MALE("ছেলে ভয়েস"),
+}
+
+enum class MoodState(val labelBn: String) {
+  FRIENDLY_CLEAR("Friendly & Clear"),
+  ENERGETIC("Energetic"),
+  FOCUSED_URGENT("Focused/Urgent"),
+  TIRED_STRESSED("Tired/Stressed"),
+}
+
+enum class AvatarState(val label: String) {
+  IDLE("Idle"),
+  LISTENING("Listening"),
+  SPEAKING("Speaking"),
+  EXECUTING("Executing"),
+  STOPPED("Stopped"),
+}
+
+data class VoiceMoodConfig(
+  val voiceProfile: VoiceProfile = VoiceProfile.FEMALE,
+  val mood: MoodState = MoodState.FRIENDLY_CLEAR,
+  val lockMood: Boolean = false,
+  val silentMode: Boolean = false,
+)
+
+class Step2TtsManager(
+  context: Context,
+  private val onSpeakingStateChanged: ((Boolean) -> Unit)? = null,
+) {
+  private var tts: TextToSpeech? = null
+  @Volatile private var ready = false
+
+  init {
+    val appCtx = runCatching { context.applicationContext ?: context }.getOrNull()
+    if (appCtx != null) {
+      tts =
+        runCatching {
+          TextToSpeech(appCtx) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+              val banglaLocale = Locale.Builder().setLanguage("bn").setRegion("BD").build()
+              val r = tts?.setLanguage(banglaLocale)
+              ready =
+                r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+              if (!ready) {
+                tts?.language = Locale.getDefault()
+                ready = true
+              }
+              tts?.setOnUtteranceProgressListener(
+                object : UtteranceProgressListener() {
+                  override fun onStart(utteranceId: String?) {
+                    onSpeakingStateChanged?.invoke(true)
+                  }
+
+                  override fun onDone(utteranceId: String?) {
+                    onSpeakingStateChanged?.invoke(false)
+                  }
+
+                  @Deprecated("Deprecated in Java")
+                  override fun onError(utteranceId: String?) {
+                    onSpeakingStateChanged?.invoke(false)
+                  }
+
+                  override fun onError(utteranceId: String?, errorCode: Int) {
+                    onSpeakingStateChanged?.invoke(false)
+                  }
+                }
+              )
+            }
+          }
+        }.getOrNull()
+    }
+  }
+
+  fun inferMood(text: String, current: MoodState, locked: Boolean): MoodState {
+    if (locked) return current
+    val lower = text.lowercase(Locale.ROOT)
+    return when {
+      lower.contains("দ্রুত") ||
+        lower.contains("জরুরি") ||
+        lower.contains("urgent") ||
+        lower.contains("stop") -> MoodState.FOCUSED_URGENT
+      lower.contains("ক্লান্ত") ||
+        lower.contains("চাপ") ||
+        lower.contains("tired") ||
+        lower.contains("stressed") -> MoodState.TIRED_STRESSED
+      lower.contains("দারুণ") || lower.contains("চমৎকার") || lower.endsWith("!") ->
+        MoodState.ENERGETIC
+      else -> MoodState.FRIENDLY_CLEAR
+    }
+  }
+
+  internal fun computePitchAndRate(config: VoiceMoodConfig): Pair<Float, Float> {
+    val pitch =
+      when (config.voiceProfile) {
+        VoiceProfile.FEMALE -> 1.08f
+        VoiceProfile.MALE -> 0.88f
+      }.coerceIn(0.70f, 1.40f)
+    val rate =
+      when (config.mood) {
+        MoodState.FOCUSED_URGENT -> 1.06f
+        MoodState.TIRED_STRESSED -> 0.90f
+        else -> 0.98f
+      }.coerceIn(0.75f, 1.30f)
+    return pitch to rate
+  }
+
+  fun speak(message: String, config: VoiceMoodConfig) {
+    if (config.silentMode || message.isBlank() || !ready) return
+    val engine = tts ?: return
+
+    val (pitch, rate) = computePitchAndRate(config)
+    engine.setPitch(pitch)
+    engine.setSpeechRate(rate)
+    engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "step2_tts")
+  }
+
+  fun stopSpeaking() {
+    runCatching { tts?.stop() }
+    onSpeakingStateChanged?.invoke(false)
+  }
+
+  fun release() {
+    runCatching { tts?.stop() }
+    runCatching { tts?.shutdown() }
+    tts = null
+    ready = false
+    onSpeakingStateChanged?.invoke(false)
+  }
+}

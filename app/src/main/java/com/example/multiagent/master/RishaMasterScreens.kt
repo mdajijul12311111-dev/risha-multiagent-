@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,9 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Hearing
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -85,6 +82,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.multiagent.ActionGuard
 import com.example.multiagent.AgentAccessibilityService
@@ -102,20 +102,42 @@ import com.example.multiagent.control.VoiceCommandController
 import com.example.multiagent.core.ActionOutcome
 import com.example.multiagent.core.CoreSafetyGuard
 import com.example.multiagent.core.PhaseOneActionExecutor
+import com.example.multiagent.guard.CommandSafetyVerdict
+import com.example.multiagent.guard.NoiseAndTargetGuard
 import com.example.multiagent.network.AiNetworkClient
 import com.example.multiagent.network.AiProviderOption
 import com.example.multiagent.network.SecureKeyRepository
+import com.example.multiagent.outside.DualOutsideControlService
+import com.example.multiagent.outside.OutsideActionHub
 import com.example.multiagent.outside.OutsideControlBus
 import com.example.multiagent.outside.OutsideControlForegroundService
+import com.example.multiagent.outside.OutsidePermissionHelper
+import com.example.multiagent.permissions.FeaturePermissionController
+import com.example.multiagent.permissions.PermissionItemStatus
 import com.example.multiagent.service.ContinuousVoiceForegroundService
+import com.example.multiagent.step1.Step1Command
+import com.example.multiagent.step1.Step1Intent
+import com.example.multiagent.step1.StepExecutionResult
+import com.example.multiagent.step1.StepIntent
+import com.example.multiagent.step1.StepOneActionRunner
+import com.example.multiagent.step1.StepOneCommandParser
+import com.example.multiagent.step1.StepOneGuard
+import com.example.multiagent.step3.OutsideSignalBus
+import com.example.multiagent.step3.RiskyActionConfirmDialog
 import com.example.multiagent.ui.ScreenModeBadge
 import com.example.multiagent.ui.ShortActionEntry
+import com.example.multiagent.ui.SystemOverviewPanel
+import com.example.multiagent.ui.SystemOverviewState
 import com.example.multiagent.ui.TopToBottomAssistantScreen
 import com.example.multiagent.ui.buttons.VoiceButtonUiState
+import com.example.multiagent.ui.status.StatusClarityMapper
 import com.example.multiagent.voice.AssistantTurnUi
 import com.example.multiagent.voice.AssistantVoiceCycleManager
 import com.example.multiagent.voice.CommandIntentParser
 import com.example.multiagent.voice.GeminiOnlyVoiceEngine
+import com.example.multiagent.voice.LiveConversationSessionController
+import com.example.multiagent.voice.LiveSessionPhase
+import com.example.multiagent.voice.LiveTurnUiState
 import com.example.multiagent.voice.ParsedIntentType
 import java.net.URLEncoder
 import java.util.Locale
@@ -150,6 +172,14 @@ fun RishaMasterApp() {
       serviceProvider = { AgentAccessibilityService.getInstance() },
     )
   }
+  val stepOneGuard = remember { StepOneGuard() }
+  val stepOneRunner = remember {
+    StepOneActionRunner(
+      context = context,
+      guard = stepOneGuard,
+      serviceProvider = { AgentAccessibilityService.getInstance() },
+    )
+  }
   val voiceGuard = remember { OwnerVoiceGuard(context) }
   val firebaseAiAssistant = remember { FirebaseAiAssistant() }
 
@@ -157,8 +187,24 @@ fun RishaMasterApp() {
   val bgVoiceServiceRunning by
     ContinuousVoiceForegroundService.isRunning.collectAsStateWithLifecycle()
   val outsideControlState by OutsideControlBus.state.collectAsStateWithLifecycle()
+  val outsideStep3State by OutsideSignalBus.state.collectAsStateWithLifecycle()
+  val dualOutsideState by OutsideActionHub.state.collectAsStateWithLifecycle()
 
   var selectedTab by remember { mutableStateOf(AppTab.HANDS_FREE) }
+  var showSystemOverview by remember { mutableStateOf(false) }
+  var permissionItems by remember {
+    mutableStateOf(FeaturePermissionController.getAllStatuses(context))
+  }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        permissionItems = FeaturePermissionController.getAllStatuses(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
   var activeProvider by remember { mutableStateOf(keyRepo.getActiveProvider()) }
   val apiKeys = remember {
     mutableStateMapOf<AiProviderOption, String>().apply { putAll(keyRepo.getAllKeys()) }
@@ -200,6 +246,10 @@ fun RishaMasterApp() {
   }
 
   var voiceTurnUi by remember { mutableStateOf(AssistantTurnUi()) }
+  var liveTurnState by remember { mutableStateOf(LiveTurnUiState()) }
+  var liveSessionControllerRef by remember {
+    mutableStateOf<LiveConversationSessionController?>(null)
+  }
   lateinit var voiceCycleManager: AssistantVoiceCycleManager
 
   val voiceEngine = remember {
@@ -209,6 +259,9 @@ fun RishaMasterApp() {
       onSpeakingStateChange = { speaking ->
         isSpeaking = speaking
         voiceCycleManager.updateSpeakingState(speaking)
+        if (!speaking && liveTurnState.phase == LiveSessionPhase.LIVE_SPEAKING) {
+          liveSessionControllerRef?.markTurnCompleteToStandby()
+        }
       },
     )
   }
@@ -299,11 +352,15 @@ fun RishaMasterApp() {
       ActionGuard.shared.engageKillSwitch("Voice stop command")
       loopAndKillGuard.tripKillSwitch()
       coreSafetyGuard.activateKillSwitch()
+      stepOneGuard.tripKillSwitch()
       handsFreeOn = false
       wakeListener.setEnabled(false)
       voiceCycleManager.stopAllVoice()
+      liveSessionControllerRef?.killLiveImmediately()
       ContinuousVoiceForegroundService.stopService(context)
       OutsideControlBus.triggerKillSwitch()
+      OutsideSignalBus.triggerKill()
+      OutsideActionHub.tripKillSwitch()
       voiceEngine.stopVoice()
       val msg = "সব অ্যাকশন তৎক্ষণাৎ বন্ধ করা হয়েছে।"
       pushLog("TERMINATE", "গার্ড", msg)
@@ -317,7 +374,10 @@ fun RishaMasterApp() {
       ActionGuard.shared.resetKillSwitch()
       loopAndKillGuard.resetKillSwitch()
       coreSafetyGuard.deactivateKillSwitch()
+      stepOneGuard.resumeSystem()
       OutsideControlBus.clearKillSwitch()
+      OutsideSignalBus.clearKill()
+      OutsideActionHub.clearKillForListen()
       val msg = "সিস্টেম আবার সক্রিয় করা হয়েছে।"
       pushLog("RESUME", "সিস্টেম", msg)
       speak(msg)
@@ -328,7 +388,8 @@ fun RishaMasterApp() {
       isTerminated ||
         actionGuard.isKillSwitchEnabled ||
         loopAndKillGuard.isStopped ||
-        coreSafetyGuard.isKillSwitchActive
+        coreSafetyGuard.isKillSwitchActive ||
+        stepOneGuard.isKilled
     ) {
       val msg = "সিস্টেম TERMINATE অবস্থায় আছে। Dashboard থেকে বা 'আবার চালু' বলে Resume করুন।"
       pushLog("TERMINATE", "গার্ড", msg)
@@ -550,8 +611,9 @@ fun RishaMasterApp() {
 
     val strippedForParser = RihadRishaWakeMatcher.stripCharacterName(clean).ifBlank { clean }
     val parsedCmd = CommandIntentParser.parse(strippedForParser)
+    val stepCmd = StepOneCommandParser.parse(strippedForParser)
 
-    // ৬. নেভিগেশন (Home / Back), স্ক্রল, অ্যাপ ওপেন, টাইপিং/সার্চ এবং ক্লিক/ট্যাপ
+    // ৬. নেভিগেশন (Home / Recents / Back), স্ক্রল, অ্যাপ ওপেন, টাইপিং/সার্চ এবং ক্লিক/ট্যাপ
     if (parsedCmd.intent == ParsedIntentType.NAVIGATE_HOME) {
       val accService = AgentAccessibilityService.getInstance()
       val msg =
@@ -567,43 +629,57 @@ fun RishaMasterApp() {
       return
     }
 
-    if (parsedCmd.intent == ParsedIntentType.OPEN_APP) {
-      val pkg = parsedCmd.parameter
-      if (pkg == "android.settings") {
-        context.startActivity(
-          Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (stepCmd.intent == StepIntent.GLOBAL_RECENTS) {
+      when (val res = stepOneRunner.handleVoiceCommand(strippedForParser)) {
+        is StepExecutionResult.Executed -> {
+          pushLog("RECENTS", name, res.messageBn)
+          speak(res.messageBn)
+        }
+        is StepExecutionResult.Blocked -> {
+          pushLog("GUARD", name, res.reasonBn)
+          speak(res.reasonBn)
+        }
+        is StepExecutionResult.AwaitingConfirmation -> Unit
+      }
+      return
+    }
+
+    if (parsedCmd.intent == ParsedIntentType.OPEN_APP || stepCmd.intent == StepIntent.OPEN_APP) {
+      val candidateApp = stepCmd.target.ifBlank { parsedCmd.target }
+      val openCheck =
+        NoiseAndTargetGuard.verify(
+          Step1Command(Step1Intent.OPEN_APP, target = candidateApp, raw = clean)
         )
-        val msg = "Settings খুলে দিয়েছি।"
-        pushLog("APP", name, msg)
-        speak(msg)
+      if (openCheck is CommandSafetyVerdict.RejectedNoiseOrIncomplete) {
+        pushLog("GUARD", name, openCheck.reasonBn)
+        speak(openCheck.reasonBn)
         return
       }
-      if (pkg.isNotBlank()) {
-        val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-        if (launch != null) {
-          launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          context.startActivity(launch)
-          val msg = "${parsedCmd.target.ifBlank { pkg }} খুলে দিয়েছি।"
-          pushLog("APP", name, msg)
-          speak(msg)
-          return
+      when (val res = stepOneRunner.handleVoiceCommand(strippedForParser)) {
+        is StepExecutionResult.Executed -> {
+          pushLog("APP", name, res.messageBn)
+          speak(res.messageBn)
         }
-        if (pkg == "com.android.camera") {
-          val camIntent =
-            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          if (camIntent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(camIntent)
-            val msg = "ক্যামেরা খুলে দিয়েছি।"
-            pushLog("APP", name, msg)
-            speak(msg)
-            return
-          }
+        is StepExecutionResult.Blocked -> {
+          pushLog("APP", name, res.reasonBn)
+          speak(res.reasonBn)
+        }
+        is StepExecutionResult.AwaitingConfirmation -> {
+          pendingConfirm =
+            MasterAgentActionRequest(
+              type =
+                if (res.command.intent == StepIntent.DIAL_CALL) MasterAgentActionType.MAKE_CALL
+                else MasterAgentActionType.SEND_MESSAGE,
+              source = MasterInputSource.USER_DIRECT,
+              target = res.command.target,
+              payload = res.command.parameter,
+              summary = res.promptBn,
+              requiresConfirmation = true,
+            )
+          pushLog("CONFIRM", name, res.promptBn)
+          speak(res.promptBn)
         }
       }
-      val msg = "${parsedCmd.target.ifBlank { "অ্যাপটি" }} ফোনে পাওয়া যায়নি।"
-      pushLog("APP", name, msg)
-      speak(msg)
       return
     }
 
@@ -654,7 +730,14 @@ fun RishaMasterApp() {
 
     if (parsedCmd.intent == ParsedIntentType.TYPE_OR_SEARCH) {
       val txt = parsedCmd.parameter.ifBlank {
-        ContinuousVoiceForegroundService.extractTypingPayload(clean) ?: strippedForParser
+        ContinuousVoiceForegroundService.extractTypingPayload(clean).orEmpty()
+      }
+      val typeCheck =
+        NoiseAndTargetGuard.verify(Step1Command(Step1Intent.TYPE_TEXT, value = txt, raw = clean))
+      if (typeCheck is CommandSafetyVerdict.RejectedNoiseOrIncomplete) {
+        pushLog("GUARD", name, typeCheck.reasonBn)
+        speak(typeCheck.reasonBn)
+        return
       }
       if (parsedCmd.target == "search_box" &&
         AgentAccessibilityService.getInstance()?.typeIntoFocusedInput(txt) != true
@@ -692,6 +775,15 @@ fun RishaMasterApp() {
     if (parsedCmd.intent == ParsedIntentType.CLICK_TARGET) {
       val targetLabel =
         parsedCmd.target.ifBlank { ContinuousVoiceForegroundService.extractClickTarget(clean) ?: "" }
+      val clickCheck =
+        NoiseAndTargetGuard.verify(
+          Step1Command(Step1Intent.CLICK_TARGET, target = targetLabel, raw = clean)
+        )
+      if (clickCheck is CommandSafetyVerdict.RejectedNoiseOrIncomplete) {
+        pushLog("GUARD", name, clickCheck.reasonBn)
+        speak(clickCheck.reasonBn)
+        return
+      }
       val req =
         MasterAgentActionRequest(
           type = MasterAgentActionType.CLICK_UI,
@@ -802,19 +894,51 @@ fun RishaMasterApp() {
     )
   }
 
+  val liveSessionController = remember {
+    LiveConversationSessionController(
+      context = context,
+      onStateChanged = { liveTurnState = it },
+      onUserTurnFinalized = { spoken, onSpeakReply ->
+        val prefixed =
+          if (CharacterRole.hasWakeName(spoken)) spoken else "${activeRole.banglaName} $spoken"
+        handleCommand(prefixed)
+        val reply = logs.lastOrNull()?.message.orEmpty().ifBlank { "কাজ সম্পন্ন হয়েছে।" }
+        onSpeakReply(reply)
+        if (!isSpeaking) {
+          liveSessionControllerRef?.markTurnCompleteToStandby()
+        }
+      },
+      onStopAllVoiceAndActions = {
+        handsFreeOn = false
+        wakeListener.setEnabled(false)
+        voiceCycleManager.stopAllVoice()
+        voiceEngine.stopVoice()
+      },
+    )
+  }
+  LaunchedEffect(liveSessionController) {
+    liveSessionControllerRef = liveSessionController
+  }
+
   var pendingBgVoiceStart by remember { mutableStateOf(false) }
   var pendingOutsideControlStart by remember { mutableStateOf(false) }
+  var pendingLiveTurnStart by remember { mutableStateOf(false) }
 
   val permissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
       results ->
+      permissionItems = FeaturePermissionController.getAllStatuses(context)
       val micGranted = results[Manifest.permission.RECORD_AUDIO] == true
       if (micGranted) {
         if (pendingOutsideControlStart) {
           pendingOutsideControlStart = false
-          OutsideControlForegroundService.startOutsideControl(context)
+          DualOutsideControlService.start(context)
           pushLog("OUTSIDE", "সিস্টেম", "Outside Control নোটিফিকেশন বার চালু হয়েছে।")
           speak("আউটসাইড কন্ট্রোল চালু হয়েছে।")
+        } else if (pendingLiveTurnStart) {
+          pendingLiveTurnStart = false
+          ContinuousVoiceForegroundService.stopService(context)
+          liveSessionController.startLiveTurn(languageTag = "bn-BD")
         } else if (pendingBgVoiceStart) {
           pendingBgVoiceStart = false
           handsFreeOn = false
@@ -831,6 +955,7 @@ fun RishaMasterApp() {
       } else {
         pendingBgVoiceStart = false
         pendingOutsideControlStart = false
+        pendingLiveTurnStart = false
         handsFreeStatus = "মাইক্রোফোন পারমিশন দেওয়া হয়নি।"
         speak("মাইক্রোফোন পারমিশন ছাড়া ভয়েস কন্ট্রোল চালু হবে না।")
       }
@@ -843,35 +968,49 @@ fun RishaMasterApp() {
   }
 
   DisposableEffect(Unit) {
-    OutsideControlBus.onListenRequested = {
+    val handleOutsideListen: () -> Unit = {
       isTerminated = false
       actionGuard.isKillSwitchEnabled = false
       ActionGuard.shared.resetKillSwitch()
       loopAndKillGuard.resetKillSwitch()
       coreSafetyGuard.deactivateKillSwitch()
+      stepOneGuard.resumeSystem()
       handsFreeOn = false
       wakeListener.setEnabled(false)
       voiceCycleManager.stopAllVoice()
       pushLog("OUTSIDE_LISTEN", "সিস্টেম", "Outside Control থেকে ভয়েস লিসেনিং চালু।")
     }
-    OutsideControlBus.onKillSwitchTriggered = {
+    val handleOutsideKill: () -> Unit = {
       isTerminated = true
       actionGuard.isKillSwitchEnabled = true
       ActionGuard.shared.engageKillSwitch("Outside control kill switch")
       loopAndKillGuard.tripKillSwitch()
       coreSafetyGuard.activateKillSwitch()
+      stepOneGuard.tripKillSwitch()
       handsFreeOn = false
       wakeListener.setEnabled(false)
       voiceCycleManager.stopAllVoice()
+      liveSessionController.killLiveImmediately()
       ContinuousVoiceForegroundService.stopService(context)
       voiceEngine.stopVoice()
       pushLog("OUTSIDE_KILL", "গার্ড", "Outside Kill Switch চালু — সব অ্যাকশন বন্ধ।")
     }
+    OutsideControlBus.onListenRequested = handleOutsideListen
+    OutsideControlBus.onKillSwitchTriggered = handleOutsideKill
+    OutsideSignalBus.onTriggerListen = handleOutsideListen
+    OutsideSignalBus.onTriggerKill = handleOutsideKill
+    OutsideActionHub.onListenTriggered = handleOutsideListen
+    OutsideActionHub.onKillTriggered = handleOutsideKill
     onDispose {
       OutsideControlBus.onListenRequested = null
       OutsideControlBus.onKillSwitchTriggered = null
+      OutsideSignalBus.onTriggerListen = null
+      OutsideSignalBus.onTriggerKill = null
+      OutsideActionHub.onListenTriggered = null
+      OutsideActionHub.onKillTriggered = null
       wakeListener.setEnabled(false)
       voiceCycleManager.release()
+      liveSessionController.destroy()
     }
   }
 
@@ -884,7 +1023,10 @@ fun RishaMasterApp() {
         AppTab.entries.forEach { tab ->
           NavigationBarItem(
             selected = selectedTab == tab,
-            onClick = { selectedTab = tab },
+            onClick = {
+              selectedTab = tab
+              if (tab != AppTab.HANDS_FREE) showSystemOverview = false
+            },
             icon = { Icon(tab.icon, contentDescription = tab.title) },
             label = { Text(tab.title) },
             modifier = Modifier.testTag(tab.testTag),
@@ -918,7 +1060,8 @@ fun RishaMasterApp() {
                 isTerminated ||
                   actionGuard.isKillSwitchEnabled ||
                   loopAndKillGuard.isStopped ||
-                  coreSafetyGuard.isKillSwitchActive -> ScreenModeBadge.PAUSED
+                  coreSafetyGuard.isKillSwitchActive ||
+                  stepOneGuard.isKilled -> ScreenModeBadge.PAUSED
                 isSpeaking || voiceTurnUi.isThinking -> ScreenModeBadge.EXECUTING
                 voiceTurnUi.isListening || handsFreeOn || bgVoiceServiceRunning ->
                   ScreenModeBadge.LISTENING
@@ -954,7 +1097,8 @@ fun RishaMasterApp() {
               isTerminated ||
                 actionGuard.isKillSwitchEnabled ||
                 loopAndKillGuard.isStopped ||
-                coreSafetyGuard.isKillSwitchActive
+                coreSafetyGuard.isKillSwitchActive ||
+                stepOneGuard.isKilled
             val buttonState =
               VoiceButtonUiState(
                 canListen = hasMicPermission && !isAnyKilled,
@@ -968,7 +1112,8 @@ fun RishaMasterApp() {
                   voiceTurnUi.isListening ||
                     handsFreeOn ||
                     bgVoiceServiceRunning ||
-                    outsideControlState.isListening,
+                    outsideControlState.isListening ||
+                    dualOutsideState.isListening,
                 isBusyExecuting = isSpeaking || voiceTurnUi.isThinking,
                 hasActiveBackgroundOrAction =
                   voiceTurnUi.isListening ||
@@ -976,11 +1121,13 @@ fun RishaMasterApp() {
                     handsFreeOn ||
                     bgVoiceServiceRunning ||
                     outsideControlState.isServiceRunning ||
+                    dualOutsideState.isServiceRunning ||
                     isSpeaking,
                 isKilled = isAnyKilled,
                 hasPendingConfirm = pendingConfirm != null,
                 isConfirmSubmitting = isConfirmSubmitting,
-                isOutsideControlActive = outsideControlState.isServiceRunning,
+                isOutsideControlActive =
+                  outsideControlState.isServiceRunning || dualOutsideState.isServiceRunning,
                 hasPermissionIssue = !hasMicPermission || !serviceConnected,
               )
             val displayTranscript =
@@ -989,74 +1136,185 @@ fun RishaMasterApp() {
               } else {
                 latestTranscript
               }
-            TopToBottomAssistantScreen(
-              modeBadge = modeBadge,
-              characterLabel = activeRole.banglaName,
-              characterActivityText =
-                when (modeBadge) {
-                  ScreenModeBadge.LISTENING -> "শুনছে"
-                  ScreenModeBadge.EXECUTING -> if (voiceTurnUi.isThinking) "ভাবছে" else "কথা বলছে"
-                  ScreenModeBadge.PAUSED -> "বিরতি / বন্ধ"
-                  ScreenModeBadge.IDLE -> currentMood.label
-                },
-              statusHintLine = resolvedStatusHint,
-              liveTranscript = displayTranscript,
-              recentActions = recentActions,
-              missingPermissionText = missingPermissionText,
-              onFixPermissionClick = {
+            val outsideActive =
+              outsideControlState.isServiceRunning ||
+                outsideStep3State.running ||
+                dualOutsideState.isServiceRunning
+            if (showSystemOverview) {
+              val hasNotifPerm =
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                  ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                  ) == PackageManager.PERMISSION_GRANTED
+              val missingOverviewItems = buildList {
                 if (!hasMicPermission) {
-                  pendingBgVoiceStart = false
-                  permissionLauncher.launch(
-                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
-                  )
-                } else {
-                  context.startActivity(
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  add(
+                    "মাইক্রোফোন (RECORD_AUDIO) অনুমতি চালু নেই" to
+                      {
+                        pendingBgVoiceStart = false
+                        permissionLauncher.launch(
+                          arrayOf(
+                            Manifest.permission.RECORD_AUDIO,
+                            Manifest.permission.READ_CONTACTS,
+                          )
+                        )
+                      }
                   )
                 }
-              },
-              onOpenHistoryClick = { selectedTab = AppTab.CHAT },
-              onOpenSettingsClick = { selectedTab = AppTab.SETTINGS },
-              onMicClick = {
-                if (voiceTurnUi.isListening || handsFreeOn) {
+                if (!serviceConnected) {
+                  add(
+                    "স্ক্রিন কন্ট্রোলের জন্য Accessibility Service বন্ধ আছে" to
+                      {
+                        context.startActivity(
+                          Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                      }
+                  )
+                }
+                if (!hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  add(
+                    "নোটিফিকেশন কন্ট্রোলের জন্য POST_NOTIFICATIONS অনুমতি বাকি" to
+                      {
+                        permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                      }
+                  )
+                }
+              }
+              val micLabelNow =
+                when {
+                  isAnyKilled -> "Paused (Kill Switch)"
+                  buttonState.isListening -> "Listening"
+                  buttonState.isBusyExecuting -> "Processing / Speaking"
+                  else -> "Standby"
+                }
+              SystemOverviewPanel(
+                overview =
+                  SystemOverviewState(
+                    micModeLabel = "Always-on Mic: OFF (On-Demand Trigger)",
+                    micCurrentState = micLabelNow,
+                    insideReady = hasMicPermission && !isAnyKilled,
+                    outsideServiceRunning = outsideActive,
+                    outsideTriggersReady = outsideActive && hasNotifPerm,
+                    killSwitchActive = isAnyKilled,
+                    activeMoodLabel = currentMood.label,
+                    voiceProfileLabel =
+                      if (activeRole.isFemale) "মেয়ে ভয়েস (${activeRole.banglaName})"
+                      else "ছেলে ভয়েস (${activeRole.banglaName})",
+                    recentSummary = logs.map { "${it.sender}: ${it.message}" },
+                    missingItems = missingOverviewItems,
+                  ),
+                onCloseOverview = { showSystemOverview = false },
+              )
+            } else {
+              TopToBottomAssistantScreen(
+                modeBadge = modeBadge,
+                characterLabel = activeRole.banglaName,
+                characterActivityText =
+                  when (modeBadge) {
+                    ScreenModeBadge.LISTENING -> "শুনছে"
+                    ScreenModeBadge.EXECUTING ->
+                      if (voiceTurnUi.isThinking) "ভাবছে" else "কথা বলছে"
+                    ScreenModeBadge.PAUSED -> "বিরতি / বন্ধ"
+                    ScreenModeBadge.IDLE -> currentMood.label
+                  },
+                statusHintLine = resolvedStatusHint,
+                liveTranscript = displayTranscript,
+                recentActions = recentActions,
+                missingPermissionText = missingPermissionText,
+                onFixPermissionClick = {
+                  if (!hasMicPermission) {
+                    pendingBgVoiceStart = false
+                    permissionLauncher.launch(
+                      arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+                    )
+                  } else {
+                    context.startActivity(
+                      Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                  }
+                },
+                onOpenHistoryClick = { selectedTab = AppTab.CHAT },
+                onOpenSettingsClick = { selectedTab = AppTab.SETTINGS },
+                onMicClick = {
+                  if (voiceTurnUi.isListening || handsFreeOn) {
+                    handsFreeOn = false
+                    wakeListener.setEnabled(false)
+                    voiceCycleManager.stopAllVoice()
+                  } else if (hasMicPermission) {
+                    isTerminated = false
+                    actionGuard.isKillSwitchEnabled = false
+                    ActionGuard.shared.resetKillSwitch()
+                    loopAndKillGuard.resetKillSwitch()
+                    coreSafetyGuard.deactivateKillSwitch()
+                    stepOneGuard.resumeSystem()
+                    OutsideControlBus.clearKillSwitch()
+                    OutsideSignalBus.clearKill()
+                    OutsideActionHub.clearKillForListen()
+                    ContinuousVoiceForegroundService.stopService(context)
+                    handsFreeOn = false
+                    wakeListener.setEnabled(false)
+                    voiceCycleManager.startListening(roleName = activeRole.banglaName)
+                  } else {
+                    pendingBgVoiceStart = false
+                    permissionLauncher.launch(
+                      arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+                    )
+                  }
+                },
+                onKillSwitchClick = {
+                  isTerminated = true
+                  actionGuard.isKillSwitchEnabled = true
+                  ActionGuard.shared.engageKillSwitch("Home kill switch button")
+                  loopAndKillGuard.tripKillSwitch()
+                  coreSafetyGuard.activateKillSwitch()
+                  stepOneGuard.tripKillSwitch()
                   handsFreeOn = false
                   wakeListener.setEnabled(false)
                   voiceCycleManager.stopAllVoice()
-                } else if (hasMicPermission) {
-                  isTerminated = false
-                  actionGuard.isKillSwitchEnabled = false
-                  ActionGuard.shared.resetKillSwitch()
-                  loopAndKillGuard.resetKillSwitch()
-                  coreSafetyGuard.deactivateKillSwitch()
-                  OutsideControlBus.clearKillSwitch()
+                  liveSessionController.killLiveImmediately()
                   ContinuousVoiceForegroundService.stopService(context)
-                  handsFreeOn = false
-                  wakeListener.setEnabled(false)
-                  voiceCycleManager.startListening(roleName = activeRole.banglaName)
-                } else {
-                  pendingBgVoiceStart = false
-                  permissionLauncher.launch(
-                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
-                  )
-                }
-              },
-              onKillSwitchClick = {
-                isTerminated = true
-                actionGuard.isKillSwitchEnabled = true
-                ActionGuard.shared.engageKillSwitch("Home kill switch button")
-                loopAndKillGuard.tripKillSwitch()
-                coreSafetyGuard.activateKillSwitch()
-                handsFreeOn = false
-                wakeListener.setEnabled(false)
-                voiceCycleManager.stopAllVoice()
-                ContinuousVoiceForegroundService.stopService(context)
-                OutsideControlBus.triggerKillSwitch()
-                voiceEngine.stopVoice()
-                pushLog("TERMINATE", "সিস্টেম", "Kill Switch সক্রিয় করা হয়েছে।")
-              },
-              voiceButtonState = buttonState,
-              onOpenOverviewClick = { selectedTab = AppTab.DASHBOARD },
+                  OutsideControlBus.triggerKillSwitch()
+                  OutsideSignalBus.triggerKill()
+                  OutsideActionHub.tripKillSwitch()
+                  voiceEngine.stopVoice()
+                  pushLog("TERMINATE", "সিস্টেম", "Kill Switch সক্রিয় করা হয়েছে।")
+                },
+                voiceButtonState = buttonState,
+                onOpenOverviewClick = { showSystemOverview = true },
+                clarityStatusUi =
+                  StatusClarityMapper.resolve(
+                    hasMicPermission = hasMicPermission,
+                    hasAccessibility = serviceConnected,
+                    outsideServiceRunning = outsideActive,
+                    isListening = buttonState.isListening,
+                    isKilledBySwitch = isAnyKilled,
+                  ).let { mapped ->
+                    if (!hasMicPermission || !serviceConnected) {
+                      mapped.copy(
+                        onFixIssueClick = {
+                          if (!hasMicPermission) {
+                            pendingBgVoiceStart = false
+                            permissionLauncher.launch(
+                              arrayOf(
+                                Manifest.permission.RECORD_AUDIO,
+                                Manifest.permission.READ_CONTACTS,
+                              )
+                            )
+                          } else {
+                            context.startActivity(
+                              Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                          }
+                        }
+                      )
+                    } else {
+                      mapped
+                    }
+                  },
               onConfirmPendingClick = {
                 val reqToRun = pendingConfirm
                 if (reqToRun != null && !isConfirmSubmitting) {
@@ -1079,14 +1337,19 @@ fun RishaMasterApp() {
                 speak(msg)
               },
             )
+            }
           }
 
-          AppTab.CHAT ->
+          AppTab.CHAT -> {
+            val hasMicPermForChat =
+              ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
             ChatTabContent(
               activeRole = activeRole,
               isSpeaking = isSpeaking,
               logs = logs,
               commandText = commandText,
+              liveTurnState = liveTurnState,
               onSelectRole = { activeRole = it },
               onCommandTextChange = { commandText = it },
               onSendCommand = {
@@ -1094,14 +1357,49 @@ fun RishaMasterApp() {
                 commandText = ""
                 handleCommand(text)
               },
+              onToggleLiveTurn = {
+                if (
+                  liveTurnState.phase == LiveSessionPhase.LIVE_LISTENING ||
+                    liveTurnState.phase == LiveSessionPhase.LIVE_THINKING ||
+                    liveTurnState.phase == LiveSessionPhase.LIVE_SPEAKING
+                ) {
+                  liveSessionController.returnToStandby("লাইভ টার্ন Standby-তে ফেরানো হয়েছে।")
+                } else if (hasMicPermForChat) {
+                  isTerminated = false
+                  actionGuard.isKillSwitchEnabled = false
+                  ActionGuard.shared.resetKillSwitch()
+                  loopAndKillGuard.resetKillSwitch()
+                  coreSafetyGuard.deactivateKillSwitch()
+                  stepOneGuard.resumeSystem()
+                  OutsideControlBus.clearKillSwitch()
+                  OutsideSignalBus.clearKill()
+                  OutsideActionHub.clearKillForListen()
+                  ContinuousVoiceForegroundService.stopService(context)
+                  liveSessionController.startLiveTurn(languageTag = "bn-BD")
+                } else {
+                  pendingLiveTurnStart = true
+                  permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                }
+              },
+              onKillLiveTurn = {
+                liveSessionController.killLiveImmediately()
+              },
             )
+          }
 
           AppTab.DASHBOARD ->
             DashboardTabContent(
               serviceConnected = serviceConnected,
               bgVoiceServiceRunning = bgVoiceServiceRunning,
-              outsideControlRunning = outsideControlState.isServiceRunning,
-              outsideControlStatus = outsideControlState.statusText,
+              outsideControlRunning =
+                outsideControlState.isServiceRunning || dualOutsideState.isServiceRunning,
+              outsideControlStatus =
+                if (dualOutsideState.isServiceRunning) {
+                  if (dualOutsideState.overlayVisible) "Notification + Floating Overlay চালু"
+                  else "Notification Action চালু"
+                } else {
+                  outsideControlState.statusText
+                },
               voiceScore = voiceScore,
               ownerPhrase = ownerPhrase,
               overviewConfirmEnabled = overviewConfirmEnabled,
@@ -1113,12 +1411,7 @@ fun RishaMasterApp() {
                   val hasMic =
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                       PackageManager.PERMISSION_GRANTED
-                  val hasNotif =
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                      ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS,
-                      ) == PackageManager.PERMISSION_GRANTED
+                  val hasNotif = OutsidePermissionHelper.hasNotificationPermission(context)
                   if (hasMic && hasNotif) {
                     handsFreeOn = false
                     wakeListener.setEnabled(false)
@@ -1147,14 +1440,9 @@ fun RishaMasterApp() {
                   val hasMic =
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                       PackageManager.PERMISSION_GRANTED
-                  val hasNotif =
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                      ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS,
-                      ) == PackageManager.PERMISSION_GRANTED
+                  val hasNotif = OutsidePermissionHelper.hasNotificationPermission(context)
                   if (hasMic && hasNotif) {
-                    OutsideControlForegroundService.startOutsideControl(context)
+                    DualOutsideControlService.start(context)
                     pushLog("OUTSIDE", "সিস্টেম", "Outside Control নোটিফিকেশন বার চালু হয়েছে।")
                     speak("আউটসাইড কন্ট্রোল চালু হয়েছে।")
                   } else {
@@ -1169,6 +1457,7 @@ fun RishaMasterApp() {
                     permissionLauncher.launch(perms.toTypedArray())
                   }
                 } else {
+                  DualOutsideControlService.stop(context)
                   OutsideControlForegroundService.stopOutsideControl(context)
                   pushLog("OUTSIDE", "সিস্টেম", "Outside Control বন্ধ করা হয়েছে।")
                   speak("আউটসাইড কন্ট্রোল বন্ধ করা হয়েছে।")
@@ -1194,10 +1483,28 @@ fun RishaMasterApp() {
                 }
               },
               onOpenAccessibilitySettings = {
-                context.startActivity(
-                  Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                FeaturePermissionController.openAccessibilitySettings(context)
+              },
+              permissionItems = permissionItems,
+              onFixPermissionItem = { item ->
+                when (item.id) {
+                  "mic" -> {
+                    pendingBgVoiceStart = false
+                    pendingOutsideControlStart = false
+                    permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                  }
+                  "accessibility" -> FeaturePermissionController.openAccessibilitySettings(context)
+                  "notifications" ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                    } else {
+                      FeaturePermissionController.openNotificationSettings(context)
+                    }
+                  "overlay" -> FeaturePermissionController.openOverlaySettings(context)
+                  "battery" -> FeaturePermissionController.openBatteryOptimizationSettings(context)
+                  "contacts" ->
+                    permissionLauncher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
+                }
               },
               onToggleTerminate = { terminate ->
                 isTerminated = terminate
@@ -1206,18 +1513,24 @@ fun RishaMasterApp() {
                   ActionGuard.shared.engageKillSwitch("Dashboard terminate toggle")
                   loopAndKillGuard.tripKillSwitch()
                   coreSafetyGuard.activateKillSwitch()
+                  stepOneGuard.tripKillSwitch()
                   handsFreeOn = false
                   wakeListener.setEnabled(false)
                   voiceCycleManager.stopAllVoice()
                   ContinuousVoiceForegroundService.stopService(context)
                   OutsideControlBus.triggerKillSwitch()
+                  OutsideSignalBus.triggerKill()
+                  OutsideActionHub.tripKillSwitch()
                   voiceEngine.stopVoice()
                   pushLog("TERMINATE", "সিস্টেম", "TERMINATE সক্রিয় করা হয়েছে।")
                 } else {
                   ActionGuard.shared.resetKillSwitch()
                   loopAndKillGuard.resetKillSwitch()
                   coreSafetyGuard.deactivateKillSwitch()
+                  stepOneGuard.resumeSystem()
                   OutsideControlBus.clearKillSwitch()
+                  OutsideSignalBus.clearKill()
+                  OutsideActionHub.clearKillForListen()
                   pushLog("RESUME", "সিস্টেম", "সিস্টেম আবার চালু হয়েছে।")
                 }
               },
@@ -1255,40 +1568,25 @@ fun RishaMasterApp() {
 
     val req = pendingConfirm
     if (req != null) {
-      AlertDialog(
-        onDismissRequest = { pendingConfirm = null },
-        icon = {
-          Icon(
-            imageVector = Icons.Filled.Security,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-          )
-        },
-        title = { Text("অ্যাকশন অনুমোদন") },
-        text = { Text(req.summary) },
-        confirmButton = {
-          TextButton(
-            onClick = {
-              val dec = actionGuard.approve(req)
-              pendingConfirm = null
-              if (dec is MasterGuardDecision.Allow) {
-                val out = executeApprovedRequest(req)
-                pushLog("APPROVED", activeRole.banglaName, out)
-                speak(out)
-              }
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_action_approve"),
-          ) {
-            Text("অনুমোদন")
+      RiskyActionConfirmDialog(
+        summaryText = req.summary,
+        isBusy = isConfirmSubmitting,
+        onConfirm = {
+          if (!isConfirmSubmitting) {
+            isConfirmSubmitting = true
+            val dec = actionGuard.approve(req)
+            pendingConfirm = null
+            if (dec is MasterGuardDecision.Allow) {
+              val out = executeApprovedRequest(req)
+              pushLog("APPROVED", activeRole.banglaName, out)
+              speak(out)
+            }
+            isConfirmSubmitting = false
           }
         },
-        dismissButton = {
-          TextButton(
-            onClick = { pendingConfirm = null },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_action_cancel"),
-          ) {
-            Text("বাতিল")
-          }
+        onCancel = {
+          pendingConfirm = null
+          isConfirmSubmitting = false
         },
       )
     }
@@ -1301,9 +1599,12 @@ private fun ChatTabContent(
   isSpeaking: Boolean,
   logs: List<MasterChatEntry>,
   commandText: String,
+  liveTurnState: LiveTurnUiState,
   onSelectRole: (CharacterRole) -> Unit,
   onCommandTextChange: (String) -> Unit,
   onSendCommand: () -> Unit,
+  onToggleLiveTurn: () -> Unit,
+  onKillLiveTurn: () -> Unit,
 ) {
   Column(
     modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -1326,6 +1627,60 @@ private fun ChatTabContent(
         label = { Text("রিহাদ (ছেলে)") },
         modifier = Modifier.heightIn(min = 48.dp).testTag("role_chip_rihad"),
       )
+      Spacer(modifier = Modifier.weight(1f))
+      val liveActive =
+        liveTurnState.phase == LiveSessionPhase.LIVE_LISTENING ||
+          liveTurnState.phase == LiveSessionPhase.LIVE_THINKING ||
+          liveTurnState.phase == LiveSessionPhase.LIVE_SPEAKING
+      Button(
+        onClick = onToggleLiveTurn,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor =
+              if (liveActive) MaterialTheme.colorScheme.tertiary
+              else MaterialTheme.colorScheme.primary
+          ),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("live_conversation_button"),
+      ) {
+        Text(if (liveActive) "Standby" else "লাইভ কথা")
+      }
+    }
+
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceVariant,
+      shape = MaterialTheme.shapes.small,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = liveTurnState.statusNoteBn,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+          )
+          if (liveTurnState.livePartial.isNotBlank()) {
+            Text(
+              text = "\"${liveTurnState.livePartial}\"",
+              color = MaterialTheme.colorScheme.primary,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
+        if (liveTurnState.phase != LiveSessionPhase.STANDBY &&
+          liveTurnState.phase != LiveSessionPhase.LIVE_STOPPED
+        ) {
+          TextButton(
+            onClick = onKillLiveTurn,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("live_kill_button"),
+          ) {
+            Text("Stop", color = MaterialTheme.colorScheme.error)
+          }
+        }
+      }
     }
 
     RihadOrRishaStage(
@@ -1416,6 +1771,8 @@ private fun DashboardTabContent(
   onMessageOptionChange: (Boolean) -> Unit,
   onNotificationPermChange: (Boolean) -> Unit,
   onOpenAccessibilitySettings: () -> Unit,
+  permissionItems: List<PermissionItemStatus> = emptyList(),
+  onFixPermissionItem: (PermissionItemStatus) -> Unit = {},
   onToggleTerminate: (Boolean) -> Unit,
 ) {
   Column(
@@ -1523,6 +1880,60 @@ private fun DashboardTabContent(
               .testTag("accessibility_settings_button"),
         ) {
           Text("Accessibility Settings খুলুন")
+        }
+      }
+    }
+
+    if (permissionItems.isNotEmpty()) {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "পারমিশন ও সিস্টেম অ্যাক্সেস",
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+          )
+          permissionItems.forEach { item ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                  text = item.titleBn,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.Medium,
+                )
+                Text(
+                  text = item.reasonBn,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  style = MaterialTheme.typography.labelSmall,
+                )
+              }
+              if (item.granted) {
+                Text(
+                  text = "চালু",
+                  color = MaterialTheme.colorScheme.tertiary,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              } else {
+                OutlinedButton(
+                  onClick = { onFixPermissionItem(item) },
+                  modifier =
+                    Modifier.heightIn(min = 48.dp).testTag("perm_fix_${item.id}"),
+                ) {
+                  Text(if (item.requiresManualSettings) "সেটিংস" else "চালু করুন")
+                }
+              }
+            }
+          }
         }
       }
     }
