@@ -2,29 +2,29 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Tactical Obsidian & Electric Cyan Command Palette
-val ObsidianBg = Color(0xFF0B1120)
-val ObsidianSurface = Color(0xFF11182A)
-val ObsidianSurfaceVariant = Color(0xFF1A233A)
-val ObsidianOutline = Color(0xFF2B3856)
+// Sci-Fi Holographic HUD Palette (#050A14 Deep Navy & #00F0FF Electric Cyan)
+val ObsidianBg = Color(0xFF050A14)
+val ObsidianSurface = Color(0xFF0B1424)
+val ObsidianSurfaceVariant = Color(0xFF101D33)
+val ObsidianOutline = Color(0xFF164E63)
 
-val CyanPrimary = Color(0xFF22D3EE)
-val OnCyanPrimary = Color(0xFF042630)
-val CyanContainer = Color(0xFF0E3A4A)
-val OnCyanContainer = Color(0xFFA5F3FC)
+val CyanPrimary = Color(0xFF00F0FF)
+val OnCyanPrimary = Color(0xFF021A24)
+val CyanContainer = Color(0xFF082E3E)
+val OnCyanContainer = Color(0xFFA5F8FF)
 
-val AmberSecondary = Color(0xFFF59E0B)
-val OnAmberSecondary = Color(0xFF2E1A00)
-val AmberContainer = Color(0xFF422A06)
-val OnAmberContainer = Color(0xFFFDE68A)
+val AmberSecondary = Color(0xFF9B6BFF)
+val OnAmberSecondary = Color(0xFFF5F3FF)
+val AmberContainer = Color(0xFF241645)
+val OnAmberContainer = Color(0xFFE2D9FF)
 
-val EmeraldSuccess = Color(0xFF10B981)
-val CrimsonError = Color(0xFFEF4444)
-val CrimsonContainer = Color(0xFF4A1219)
-val OnCrimsonContainer = Color(0xFFFECACA)
+val EmeraldSuccess = Color(0xFF00E5A3)
+val CrimsonError = Color(0xFFFF4D6D)
+val CrimsonContainer = Color(0xFF47101F)
+val OnCrimsonContainer = Color(0xFFFFD0DA)
 
-val SlateTextPrimary = Color(0xFFF1F5F9)
-val SlateTextSecondary = Color(0xFF94A3B8)
+val SlateTextPrimary = Color(0xFFEBF7FF)
+val SlateTextSecondary = Color(0xFF7FA6BE)
 
 // Light palette tokens
 val LightBg = Color(0xFFF4F7FB)

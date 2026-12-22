@@ -185,4 +185,20 @@ class FirebaseAiAssistant {
 
     return replyText
   }
+
+  suspend fun analyzeImage(
+    bitmap: android.graphics.Bitmap,
+    prompt: String =
+      "এই ছবিটি ভালোভাবে বিশ্লেষণ করো: ভেতরের মূল বস্তু, রঙ এবং কোনো লেখা (OCR) থাকলে তা পরিষ্কারভাবে বাংলায় সংক্ষেপে লিখো।",
+  ): String {
+    val visionContent =
+      content {
+        image(bitmap)
+        text(prompt)
+      }
+    return runWithFallback { model ->
+      val response = model.generateContent(visionContent)
+      response.text?.trim().orEmpty()
+    }
+  }
 }

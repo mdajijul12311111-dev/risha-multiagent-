@@ -42,5 +42,11 @@ class OutsideActionHubTest {
     OutsideActionHub.setListeningState(true)
     assertTrue(OutsideActionHub.state.value.isListening)
     assertEquals(2, listenTriggered)
+
+    OutsideActionHub.setListeningState(false, notifyListener = false)
+    assertFalse(OutsideActionHub.state.value.isListening)
+    OutsideActionHub.setListeningState(true, notifyListener = false)
+    assertTrue(OutsideActionHub.state.value.isListening)
+    assertEquals(2, listenTriggered)
   }
 }

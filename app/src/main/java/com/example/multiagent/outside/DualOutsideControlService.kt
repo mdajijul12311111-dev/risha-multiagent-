@@ -64,7 +64,7 @@ object OutsidePermissionHelper {
             Uri.parse("package:${context.packageName}"),
           )
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      context.startActivity(intent)
+      runCatching { context.startActivity(intent) }
     }
   }
 
@@ -74,7 +74,7 @@ object OutsidePermissionHelper {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
-    context.startActivity(intent)
+    runCatching { context.startActivity(intent) }
   }
 }
 
@@ -96,10 +96,10 @@ object OutsideActionHub {
     _state.value = _state.value.copy(isServiceRunning = running, overlayVisible = overlayShown)
   }
 
-  fun setListeningState(listening: Boolean) {
+  fun setListeningState(listening: Boolean, notifyListener: Boolean = true) {
     if (_state.value.isKilled && listening) return
     _state.value = _state.value.copy(isListening = listening)
-    if (listening) onListenTriggered?.invoke()
+    if (listening && notifyListener) onListenTriggered?.invoke()
   }
 
   fun tripKillSwitch() {

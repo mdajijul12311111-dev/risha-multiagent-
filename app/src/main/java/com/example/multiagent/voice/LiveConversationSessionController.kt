@@ -27,6 +27,7 @@ data class LiveTurnUiState(
   val lastSpoken: String = "",
   val lastReply: String = "",
   val statusNoteBn: String = "Standby · লাইভ টার্ন শুরু করতে ট্রিগার চাপুন",
+  val micRmsDb: Float = 0f,
 )
 
 class LiveConversationSessionController(
@@ -113,7 +114,14 @@ class LiveConversationSessionController(
               )
             }
 
-            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onRmsChanged(rmsdB: Float) {
+              if (uiState.phase == LiveSessionPhase.LIVE_LISTENING) {
+                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                if (kotlin.math.abs(normalized - uiState.micRmsDb) >= 0.06f) {
+                  publish(uiState.copy(micRmsDb = normalized))
+                }
+              }
+            }
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
@@ -238,6 +246,7 @@ class LiveConversationSessionController(
         phase = LiveSessionPhase.STANDBY,
         livePartial = "",
         statusNoteBn = note,
+        micRmsDb = 0f,
       )
     )
   }
@@ -251,6 +260,7 @@ class LiveConversationSessionController(
         phase = LiveSessionPhase.LIVE_STOPPED,
         livePartial = "",
         statusNoteBn = note,
+        micRmsDb = 0f,
       )
     )
   }

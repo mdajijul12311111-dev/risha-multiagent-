@@ -30,6 +30,7 @@ data class VoiceMoodConfig(
   val mood: MoodState = MoodState.FRIENDLY_CLEAR,
   val lockMood: Boolean = false,
   val silentMode: Boolean = false,
+  val speechRateMultiplier: Float = 1.0f,
 )
 
 class Step2TtsManager(
@@ -104,12 +105,14 @@ class Step2TtsManager(
         VoiceProfile.FEMALE -> 1.08f
         VoiceProfile.MALE -> 0.88f
       }.coerceIn(0.70f, 1.40f)
-    val rate =
+    val baseRate =
       when (config.mood) {
         MoodState.FOCUSED_URGENT -> 1.06f
         MoodState.TIRED_STRESSED -> 0.90f
         else -> 0.98f
-      }.coerceIn(0.75f, 1.30f)
+      }
+    val userSpeed = config.speechRateMultiplier.coerceIn(0.9f, 1.2f)
+    val rate = (baseRate * userSpeed).coerceIn(0.75f, 1.30f)
     return pitch to rate
   }
 
@@ -121,6 +124,24 @@ class Step2TtsManager(
     engine.setPitch(pitch)
     engine.setSpeechRate(rate)
     engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "step2_tts")
+  }
+
+  fun speakWithTone(
+    message: String,
+    config: VoiceMoodConfig,
+    pitchOverride: Float,
+    rateOverride: Float,
+  ) {
+    if (config.silentMode || message.isBlank() || !ready) return
+    val engine = tts ?: return
+
+    val profilePitchOffset = if (config.voiceProfile == VoiceProfile.MALE) -0.15f else 0.04f
+    val blendedPitch = (pitchOverride + profilePitchOffset).coerceIn(0.75f, 1.30f)
+    val blendedRate = (rateOverride * config.speechRateMultiplier.coerceIn(0.9f, 1.2f)).coerceIn(0.80f, 1.30f)
+
+    engine.setPitch(blendedPitch)
+    engine.setSpeechRate(blendedRate)
+    engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "step2_tts_emotion")
   }
 
   fun stopSpeaking() {
