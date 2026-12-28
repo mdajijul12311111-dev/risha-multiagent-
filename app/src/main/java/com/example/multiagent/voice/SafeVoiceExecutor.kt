@@ -52,10 +52,25 @@ object VoiceCommandGate {
 }
 
 class SafeVoiceExecutor(
-  private val highTrustThreshold: Float = 0.85f,
-  private val mediumTrustThreshold: Float = 0.68f,
+  highTrustThreshold: Float = 0.85f,
+  mediumTrustThreshold: Float = 0.68f,
 ) {
+  @Volatile private var highTrustThreshold: Float =
+    SecurityThresholds.normalize(mediumTrustThreshold, highTrustThreshold).highTrust
+
+  @Volatile private var mediumTrustThreshold: Float =
+    SecurityThresholds.normalize(mediumTrustThreshold, highTrustThreshold).mediumTrust
+
   private var pendingCommand: PendingCommand? = null
+
+  fun getThresholds(): SecurityThresholds =
+    SecurityThresholds(mediumTrust = mediumTrustThreshold, highTrust = highTrustThreshold)
+
+  fun updateThresholds(medium: Float, high: Float) {
+    val normalized = SecurityThresholds.normalize(medium, high)
+    mediumTrustThreshold = normalized.mediumTrust
+    highTrustThreshold = normalized.highTrust
+  }
 
   fun getPendingCommand(): PendingCommand? = pendingCommand
 

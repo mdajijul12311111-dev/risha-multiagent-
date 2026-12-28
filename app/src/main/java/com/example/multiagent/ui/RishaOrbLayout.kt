@@ -39,7 +39,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Close
@@ -116,10 +115,10 @@ fun RishaOrbLayout(
   micRmsDb: Float = 0f,
   onAnalyzePhotoUri: (Uri) -> Unit = {},
   onPickPdfDocument: (Uri, String) -> Unit = { _, _ -> },
+  isEthanProfile: Boolean = false,
 ) {
   var showHistorySheet by remember { mutableStateOf(false) }
-  var showFxSheet by remember { mutableStateOf(false) }
-  var renderConfig by remember { mutableStateOf(HoloRenderConfig()) }
+  val orbPalette = remember(isEthanProfile) { resolveOrbColorPalette(isEthanProfile) }
   var showKeyboardBox by remember { mutableStateOf(false) }
   var typedQuery by remember { mutableStateOf("") }
   var newNoteText by remember { mutableStateOf("") }
@@ -197,11 +196,11 @@ fun RishaOrbLayout(
           Brush.radialGradient(
             colors =
               listOf(
-                if (renderConfig.colorGrading)
-                  renderConfig.gradePreset.primaryTint.copy(alpha = 0.13f)
-                else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                if (renderConfig.colorGrading)
-                  renderConfig.gradePreset.shadowSplitTint.copy(alpha = 0.08f)
+                if (avatarState != AvatarState.STOPPED)
+                  orbPalette.primary.copy(alpha = 0.13f)
+                else MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+                if (avatarState != AvatarState.STOPPED)
+                  orbPalette.secondary.copy(alpha = 0.08f)
                 else MaterialTheme.colorScheme.background,
                 MaterialTheme.colorScheme.background,
               )
@@ -241,8 +240,8 @@ fun RishaOrbLayout(
         Text(
           text = "ELENA / ETHAN SUPPORT",
           color =
-            if (renderConfig.colorGrading) renderConfig.gradePreset.primaryTint
-            else MaterialTheme.colorScheme.primary,
+            if (avatarState != AvatarState.STOPPED) orbPalette.primary
+            else MaterialTheme.colorScheme.error,
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.Bold,
           style = MaterialTheme.typography.titleSmall,
@@ -269,18 +268,6 @@ fun RishaOrbLayout(
       }
 
       Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(
-          onClick = { showFxSheet = true },
-          modifier = Modifier.testTag("orb_fx_settings_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.AutoAwesome,
-            contentDescription = "হোলোগ্রাফিক গ্রাফিক্স ইফেক্ট (FX)",
-            tint =
-              if (renderConfig.colorGrading) renderConfig.gradePreset.primaryTint
-              else MaterialTheme.colorScheme.primary,
-          )
-        }
         IconButton(
           onClick = onToggleLiveCall,
           modifier = Modifier.testTag("orb_live_call_toggle_button"),
@@ -441,24 +428,22 @@ fun RishaOrbLayout(
             .clickable(onClick = onOrbListenClick)
             .testTag("orb_listen_button"),
       ) {
-        HolographicParticleOrb(
-          avatarState = avatarState,
-          orbColor = orbColor,
-          micRmsDb = micRmsDb,
-          renderConfig = renderConfig,
+        PremiumOrbView(
+          isSpeaking = isSpinning && avatarState != AvatarState.STOPPED,
+          isEthanProfile = isEthanProfile,
+          modifier = Modifier.size(184.dp),
         )
         Icon(
           imageVector = Icons.Filled.Mic,
           contentDescription = "Listen",
           tint = MaterialTheme.colorScheme.onPrimary,
-          modifier = Modifier.size(26.dp).graphicsLayer { translationY = -10.dp.toPx() },
+          modifier = Modifier.size(26.dp),
         )
       }
       HolographicAudioWaveform(
         avatarState = avatarState,
         waveColor =
-          if (renderConfig.colorGrading && avatarState != AvatarState.STOPPED)
-            renderConfig.gradePreset.primaryTint
+          if (avatarState != AvatarState.STOPPED) orbPalette.primary
           else orbColor,
         micRmsDb = micRmsDb,
         modifier = Modifier.padding(horizontal = 24.dp),
@@ -764,20 +749,6 @@ fun RishaOrbLayout(
 
         Spacer(Modifier.height(12.dp))
       }
-    }
-  }
-
-  // FX বাটন (✨) → ৬টি হোলোগ্রাফিক রেন্ডার ইফেক্ট কন্ট্রোল শিট
-  if (showFxSheet) {
-    ModalBottomSheet(
-      onDismissRequest = { showFxSheet = false },
-      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-      HoloRenderFxSheetContent(
-        config = renderConfig,
-        onUpdateConfig = { renderConfig = it },
-      )
-      Spacer(Modifier.height(16.dp))
     }
   }
 }

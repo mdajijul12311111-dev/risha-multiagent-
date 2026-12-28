@@ -18,28 +18,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HeadsetMic
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -95,7 +84,7 @@ object RishaLiveAssistantLogic {
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RishaLiveAssistantScreen(
   liveUi: LiveTurnUiState,
@@ -118,10 +107,15 @@ fun RishaLiveAssistantScreen(
   isLiveCallActive: Boolean = false,
   isLiveCallPausedForPhone: Boolean = false,
   onToggleLiveCall: () -> Unit = {},
+  hasPendingConfirmation: Boolean = false,
+  onConfirmClick: () -> Unit = {},
 ) {
   val isListening = liveUi.phase == LiveSessionPhase.LIVE_LISTENING
-  var renderConfig by remember { mutableStateOf(HoloRenderConfig()) }
-  var showFxSheet by remember { mutableStateOf(false) }
+  val isEthanProfile = moodConfig.voiceProfile == VoiceProfile.MALE
+  val isOrbSpeaking =
+    liveUi.phase == LiveSessionPhase.LIVE_LISTENING ||
+      liveUi.phase == LiveSessionPhase.LIVE_SPEAKING ||
+      liveUi.phase == LiveSessionPhase.LIVE_THINKING
 
   Column(
     modifier = modifier.fillMaxSize().padding(16.dp),
@@ -149,16 +143,6 @@ fun RishaLiveAssistantScreen(
               "${avatarState.label} • Outside: ${if (outsideRunning) "ON" else "OFF"} • ${if (moodConfig.voiceProfile == VoiceProfile.FEMALE) "Elena (Female)" else "Ethan (Male)"}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
-          )
-        }
-        IconButton(
-          onClick = { showFxSheet = true },
-          modifier = Modifier.testTag("live_fx_settings_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.AutoAwesome,
-            contentDescription = "হোলোগ্রাফিক FX সেটিংস",
-            tint = MaterialTheme.colorScheme.primary,
           )
         }
       }
@@ -286,24 +270,15 @@ fun RishaLiveAssistantScreen(
       }
     }
 
-    // 6-stage Holographic Orb preview (Instancing, PBR, Reflections, Bloom, Light Shafts, Color Grading)
+    // 6-effect PremiumOrbView (Ethan = Cyan/Blue, Elena = Violet/Gold)
     Box(
       modifier = Modifier.fillMaxWidth(),
       contentAlignment = Alignment.Center,
     ) {
-      val liveOrbColor =
-        when (avatarState) {
-          AvatarState.LISTENING -> MaterialTheme.colorScheme.tertiary
-          AvatarState.SPEAKING -> MaterialTheme.colorScheme.secondary
-          AvatarState.STOPPED -> MaterialTheme.colorScheme.error
-          else -> MaterialTheme.colorScheme.primary
-        }
-      HolographicParticleOrb(
-        avatarState = avatarState,
-        orbColor = liveOrbColor,
-        micRmsDb = liveUi.micRmsDb,
-        renderConfig = renderConfig,
-        modifier = Modifier.size(156.dp),
+      PremiumOrbView(
+        isSpeaking = isOrbSpeaking,
+        isEthanProfile = isEthanProfile,
+        modifier = Modifier.size(164.dp),
       )
     }
 
@@ -389,59 +364,12 @@ fun RishaLiveAssistantScreen(
       }
     }
 
-    // Listen বাটন
-    Button(
-      onClick = onListenClick,
-      colors =
-        ButtonDefaults.buttonColors(
-          containerColor =
-            if (isListening) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.primary,
-          contentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-      shape = MaterialTheme.shapes.medium,
-      modifier = Modifier.fillMaxWidth().height(58.dp).testTag("live_listen_button"),
-    ) {
-      Icon(Icons.Filled.Mic, contentDescription = "Listen")
-      Spacer(Modifier.width(8.dp))
-      Text(
-        text =
-          when {
-            !hasMicPermission -> "Mic অনুমতি দিন"
-            isListening -> "Listening..."
-            else -> "Listen"
-          },
-        fontWeight = FontWeight.Bold,
-      )
-    }
-
-    // Stop / Kill Switch বাটন
-    Button(
-      onClick = onKillSwitchClick,
-      colors =
-        ButtonDefaults.buttonColors(
-          containerColor = MaterialTheme.colorScheme.error,
-          contentColor = MaterialTheme.colorScheme.onError,
-        ),
-      shape = MaterialTheme.shapes.medium,
-      modifier = Modifier.fillMaxWidth().height(54.dp).testTag("live_stop_kill_switch_button"),
-    ) {
-      Icon(Icons.Filled.Stop, contentDescription = "Stop or Kill Switch")
-      Spacer(Modifier.width(8.dp))
-      Text("Stop / Kill Switch", fontWeight = FontWeight.ExtraBold)
-    }
-  }
-
-  if (showFxSheet) {
-    ModalBottomSheet(
-      onDismissRequest = { showFxSheet = false },
-      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-      HoloRenderFxSheetContent(
-        config = renderConfig,
-        onUpdateConfig = { renderConfig = it },
-      )
-      Spacer(Modifier.height(16.dp))
-    }
+    AssistantControlBar(
+      isListening = isListening,
+      hasPendingConfirmation = hasPendingConfirmation,
+      onListenClick = onListenClick,
+      onConfirmClick = onConfirmClick,
+      onKillClick = onKillSwitchClick,
+    )
   }
 }

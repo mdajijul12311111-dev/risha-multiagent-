@@ -98,6 +98,53 @@ class AppPreferences(context: Context) {
     prefs?.edit()?.putString(KEY_ASSISTANT_MODE, modeName)?.apply()
   }
 
+  fun getTtsProxyUrl(): String =
+    prefs?.getString(KEY_TTS_PROXY_URL, "").orEmpty().trim()
+
+  fun setTtsProxyUrl(url: String) {
+    prefs?.edit()?.putString(KEY_TTS_PROXY_URL, url.trim())?.apply()
+  }
+
+  fun getCommandTimeoutSec(): Int =
+    (prefs?.getInt(KEY_TIMEOUT_COMMAND_SEC, DEFAULT_COMMAND_TIMEOUT_SEC) ?: DEFAULT_COMMAND_TIMEOUT_SEC)
+      .coerceIn(3, 30)
+
+  fun setCommandTimeoutSec(seconds: Int) {
+    prefs?.edit()?.putInt(KEY_TIMEOUT_COMMAND_SEC, seconds.coerceIn(3, 30))?.apply()
+  }
+
+  fun getHangoutTimeoutSec(): Int =
+    (prefs?.getInt(KEY_TIMEOUT_HANGOUT_SEC, DEFAULT_HANGOUT_TIMEOUT_SEC) ?: DEFAULT_HANGOUT_TIMEOUT_SEC)
+      .coerceIn(30, 600)
+
+  fun setHangoutTimeoutSec(seconds: Int) {
+    prefs?.edit()?.putInt(KEY_TIMEOUT_HANGOUT_SEC, seconds.coerceIn(30, 600))?.apply()
+  }
+
+  fun getLiveCallTimeoutSec(): Int =
+    (prefs?.getInt(KEY_TIMEOUT_LIVE_SEC, DEFAULT_LIVE_TIMEOUT_SEC) ?: DEFAULT_LIVE_TIMEOUT_SEC)
+      .coerceIn(60, 1_800)
+
+  fun setLiveCallTimeoutSec(seconds: Int) {
+    prefs?.edit()?.putInt(KEY_TIMEOUT_LIVE_SEC, seconds.coerceIn(60, 1_800))?.apply()
+  }
+
+  fun getHighTrustThreshold(): Float =
+    (prefs?.getFloat(KEY_HIGH_TRUST_THRESHOLD, DEFAULT_HIGH_TRUST) ?: DEFAULT_HIGH_TRUST)
+      .coerceIn(0.70f, 0.98f)
+
+  fun setHighTrustThreshold(value: Float) {
+    prefs?.edit()?.putFloat(KEY_HIGH_TRUST_THRESHOLD, value.coerceIn(0.70f, 0.98f))?.apply()
+  }
+
+  fun getMediumTrustThreshold(): Float =
+    (prefs?.getFloat(KEY_MEDIUM_TRUST_THRESHOLD, DEFAULT_MEDIUM_TRUST) ?: DEFAULT_MEDIUM_TRUST)
+      .coerceIn(0.50f, 0.90f)
+
+  fun setMediumTrustThreshold(value: Float) {
+    prefs?.edit()?.putFloat(KEY_MEDIUM_TRUST_THRESHOLD, value.coerceIn(0.50f, 0.90f))?.apply()
+  }
+
   companion object {
     private const val PREFS_NAME = "risha_ui_preferences"
     private const val KEY_DARK_THEME = "dark_theme"
@@ -111,6 +158,17 @@ class AppPreferences(context: Context) {
     private const val KEY_VOICE_SPEED = "voice_speed"
     private const val KEY_AMBIENCE_MODE = "ambience_mode"
     private const val KEY_ASSISTANT_MODE = "assistant_mode"
+    private const val KEY_TTS_PROXY_URL = "tts_proxy_url"
+    private const val KEY_TIMEOUT_COMMAND_SEC = "timeout_command_sec"
+    private const val KEY_TIMEOUT_HANGOUT_SEC = "timeout_hangout_sec"
+    private const val KEY_TIMEOUT_LIVE_SEC = "timeout_live_sec"
+    private const val KEY_HIGH_TRUST_THRESHOLD = "high_trust_threshold"
+    private const val KEY_MEDIUM_TRUST_THRESHOLD = "medium_trust_threshold"
+    const val DEFAULT_COMMAND_TIMEOUT_SEC = 6
+    const val DEFAULT_HANGOUT_TIMEOUT_SEC = 180
+    const val DEFAULT_LIVE_TIMEOUT_SEC = 600
+    const val DEFAULT_HIGH_TRUST = 0.85f
+    const val DEFAULT_MEDIUM_TRUST = 0.68f
     private const val NOTE_DELIMITER = "\u001F"
   }
 }

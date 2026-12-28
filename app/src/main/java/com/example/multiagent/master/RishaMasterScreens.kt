@@ -167,6 +167,8 @@ import com.example.multiagent.today.TodayRishaSpecCard
 import com.example.multiagent.ui.RishaLiveAssistantLogic
 import com.example.multiagent.ui.RishaLiveAssistantScreen
 import com.example.multiagent.ui.RishaOrbLayout
+import com.example.multiagent.ui.PersonaAndSecuritySettingsScreen
+import com.example.multiagent.ui.PersonaSecuritySettingsState
 import com.example.multiagent.ui.RishaRealCapabilitiesCard
 import com.example.multiagent.ui.ScreenModeBadge
 import com.example.multiagent.ui.ShortActionEntry
@@ -179,9 +181,16 @@ import com.example.multiagent.ui.buttons.VoiceButtonUiState
 import com.example.multiagent.ui.status.StatusClarityMapper
 import com.example.multiagent.vision.VisionCapabilityGate
 import com.example.multiagent.vision.VisionPolicyResult
+import com.example.multiagent.patch.PatchProposal
+import com.example.multiagent.patch.SelfPatchPlanner
+import com.example.multiagent.scan.DeviceScannerAndOrganizer
+import com.example.multiagent.voice.ActionRisk
 import com.example.multiagent.voice.AmbienceMode
 import com.example.multiagent.voice.AssistantTurnUi
 import com.example.multiagent.voice.AssistantVoiceCycleManager
+import com.example.multiagent.voice.AutoActionState
+import com.example.multiagent.voice.AutoFlowController
+import com.example.multiagent.voice.AutoFlowSafetyCard
 import com.example.multiagent.voice.CommandIntentParser
 import com.example.multiagent.voice.GeminiOnlyVoiceEngine
 import com.example.multiagent.voice.LiveConversationSessionController
@@ -189,8 +198,15 @@ import com.example.multiagent.voice.LiveSessionPhase
 import com.example.multiagent.voice.LiveTurnUiState
 import com.example.multiagent.voice.NoCodeVoiceSetupCard
 import com.example.multiagent.voice.ParsedIntentType
+import com.example.multiagent.voice.RealisticVoiceEngine
+import com.example.multiagent.voice.SafeVoiceExecutor
+import com.example.multiagent.voice.ServerSessionGuard
+import com.example.multiagent.voice.TalkMode
+import com.example.multiagent.voice.TurnStatus
 import com.example.multiagent.voice.VoiceAmbiencePlayer
 import com.example.multiagent.voice.VoiceCustomizationControls
+import com.example.multiagent.voice.VoiceEnrollmentStore
+import com.example.multiagent.voice.VoicePersona
 import java.net.URLEncoder
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -246,6 +262,33 @@ fun RishaMasterApp(
   val ambiencePlayer = remember { VoiceAmbiencePlayer() }
   val voiceGuard = remember { OwnerVoiceGuard(context) }
   val firebaseAiAssistant = remember { FirebaseAiAssistant() }
+  val voiceEnrollmentStore = remember { VoiceEnrollmentStore(context.applicationContext) }
+  val deviceScanner = remember { DeviceScannerAndOrganizer(context.applicationContext) }
+  var commandTimeoutSec by remember { mutableStateOf(appPrefs.getCommandTimeoutSec()) }
+  var hangoutTimeoutSec by remember { mutableStateOf(appPrefs.getHangoutTimeoutSec()) }
+  var liveCallTimeoutSec by remember { mutableStateOf(appPrefs.getLiveCallTimeoutSec()) }
+  var mediumTrustThreshold by remember { mutableStateOf(appPrefs.getMediumTrustThreshold()) }
+  var highTrustThreshold by remember { mutableStateOf(appPrefs.getHighTrustThreshold()) }
+  val safeVoiceExecutor = remember {
+    SafeVoiceExecutor(
+      highTrustThreshold = highTrustThreshold,
+      mediumTrustThreshold = mediumTrustThreshold,
+    )
+  }
+  val autoFlowController = remember {
+    AutoFlowController(voiceEnrollmentStore, deviceScanner, safeVoiceExecutor)
+  }
+  val serverSessionGuard = remember { ServerSessionGuard() }
+  val selfPatchPlanner = remember { SelfPatchPlanner() }
+  var autoFlowState by remember { mutableStateOf<AutoActionState>(AutoActionState.Idle) }
+  var lastAutoFlowNote by remember { mutableStateOf<String?>(null) }
+  var lastPatchProposal by remember { mutableStateOf<PatchProposal?>(null) }
+  var pendingAutoCommandId by remember { mutableStateOf<String?>(null) }
+  var ttsProxyUrl by remember { mutableStateOf(appPrefs.getTtsProxyUrl()) }
+  var showPersonaSecuritySettings by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    autoFlowState = autoFlowController.onScreenOpened()
+  }
 
   val serviceConnected by AgentAccessibilityService.isConnected.collectAsStateWithLifecycle()
   val bgVoiceServiceRunning by
@@ -348,6 +391,14 @@ fun RishaMasterApp(
     moodConfig = moodConfig.copy(voiceProfile = profile)
     appPrefs.setVoiceProfileName(profile.name)
   }
+  val neuralVoiceEngine =
+    remember(ttsProxyUrl) {
+      if (ttsProxyUrl.isNotBlank()) RealisticVoiceEngine(context.applicationContext, ttsProxyUrl)
+      else null
+    }
+  DisposableEffect(neuralVoiceEngine) {
+    onDispose { neuralVoiceEngine?.release() }
+  }
   val previewCurrentVoice: () -> Unit = {
     val sampleText =
       if (moodConfig.voiceProfile == VoiceProfile.FEMALE) {
@@ -355,7 +406,14 @@ fun RishaMasterApp(
       } else {
         "হ্যালো! আমি Ethan। আমি এখন মেল ভয়েস ও আপনার নির্বাচিত গতিতে কথা বলছি।"
       }
-    step2TtsManager.speak(sampleText, moodConfig)
+    val persona =
+      if (moodConfig.voiceProfile == VoiceProfile.FEMALE) VoicePersona.ELENA
+      else VoicePersona.ETHAN
+    if (neuralVoiceEngine != null) {
+      scope.launch { neuralVoiceEngine.speak(sampleText, persona) }
+    } else {
+      step2TtsManager.speak(sampleText, moodConfig)
+    }
   }
   var liveAvatarState by remember { mutableStateOf(AvatarState.IDLE) }
   var liveAssistantUi by remember { mutableStateOf(LiveTurnUiState()) }
@@ -564,6 +622,29 @@ fun RishaMasterApp(
       pushLog("18+", "গার্ড", msg)
       speak(msg)
       return
+    }
+
+    val turnCheck =
+      serverSessionGuard.evaluateTurn(
+        prompt = clean,
+        history = logs.takeLast(12).map { "${it.sender}: ${it.message}" },
+        elapsedMs = 0L,
+      )
+    if (turnCheck.status == TurnStatus.REJECTED_TOO_LONG) {
+      val msg = turnCheck.reasonBn ?: "ইনপুট খুব বড়; সংক্ষেপে বলুন।"
+      pushLog("GUARD", "সিস্টেম", msg)
+      speak(msg)
+      return
+    }
+    if (
+      clean.contains("প্রোফাইল", ignoreCase = true) ||
+        clean.contains("আপডেট", ignoreCase = true) ||
+        clean.contains("প্যাচ", ignoreCase = true) ||
+        clean.contains("elena", ignoreCase = true) ||
+        clean.contains("ethan", ignoreCase = true)
+    ) {
+      lastPatchProposal =
+        selfPatchPlanner.planFromCommand(clean, "cmd_${System.currentTimeMillis()}")
     }
 
     val detectedRole = CharacterRole.detectFromText(clean, fallback = activeRole)
@@ -2223,6 +2304,7 @@ fun RishaMasterApp(
                     }
                   }
                 },
+                isEthanProfile = !activeRole.isFemale,
               )
             } else {
               RishaLiveAssistantScreen(
@@ -2278,6 +2360,18 @@ fun RishaMasterApp(
                 isLiveCallActive = isLiveCallActive,
                 isLiveCallPausedForPhone = liveCallPausedForPhone,
                 onToggleLiveCall = onToggleLiveCall,
+                hasPendingConfirmation = pendingAutoCommandId != null,
+                onConfirmClick = {
+                  val cmdId = pendingAutoCommandId
+                  if (cmdId != null) {
+                    val note = autoFlowController.confirmAndOrganizeFiles(cmdId)
+                    pendingAutoCommandId = null
+                    lastAutoFlowNote = note
+                    autoFlowState = autoFlowController.onScreenOpened()
+                    appendLiveLog(note)
+                    pushLog("AUTO_FLOW", "সিস্টেম", note)
+                  }
+                },
               )
             }
           }
@@ -2350,6 +2444,109 @@ fun RishaMasterApp(
               voiceSpeed = moodConfig.speechRateMultiplier,
               ambienceMode = ambienceMode,
               onPreviewVoice = previewCurrentVoice,
+              autoFlowState = autoFlowState,
+              activeTalkMode =
+                when {
+                  isLiveCallActive -> TalkMode.LIVE_CALL
+                  assistantMode == AssistantMode.HANGOUT_CHAT -> TalkMode.HANGOUT_CHAT
+                  else -> TalkMode.COMMAND_ONLY
+                },
+              talkTimeoutSecOverride =
+                when {
+                  isLiveCallActive -> liveCallTimeoutSec
+                  assistantMode == AssistantMode.HANGOUT_CHAT -> hangoutTimeoutSec
+                  else -> commandTimeoutSec
+                },
+              isLiveListening = liveAssistantUi.phase == LiveSessionPhase.LIVE_LISTENING,
+              pendingAutoSummaryBn = safeVoiceExecutor.getPendingCommand()?.summaryBn,
+              hasPendingAutoConfirmation = pendingAutoCommandId != null,
+              lastAutoFlowNote = lastAutoFlowNote,
+              lastPatchProposal = lastPatchProposal,
+              onRescanAutoFlow = {
+                autoFlowState = autoFlowController.onScreenOpened()
+                lastAutoFlowNote = "রিড-অনলি স্ক্যান আপডেট হয়েছে।"
+              },
+              onRequestOrganizeAutoFlow = {
+                val cmdId = "org_${System.currentTimeMillis()}"
+                val nextState =
+                  autoFlowController.onVoiceOrTextCommand(
+                    rawText = "organize review files",
+                    similarityScore = voiceScore,
+                    isLiveSpeech = true,
+                    isHangoutMode = assistantMode == AssistantMode.HANGOUT_CHAT,
+                    risk = ActionRisk.HIGH,
+                    commandId = cmdId,
+                  )
+                autoFlowState = nextState
+                when (nextState) {
+                  is AutoActionState.NeedsConfirmation -> {
+                    pendingAutoCommandId = cmdId
+                    lastAutoFlowNote = "ফাইল গোছাতে নিচের Confirm বাটনে চাপুন।"
+                  }
+                  is AutoActionState.Blocked -> {
+                    pendingAutoCommandId = null
+                    lastAutoFlowNote = nextState.reasonBn
+                  }
+                  else -> {
+                    pendingAutoCommandId = null
+                  }
+                }
+              },
+              onConfirmAutoFlow = {
+                val cmdId = pendingAutoCommandId
+                if (cmdId != null) {
+                  val note = autoFlowController.confirmAndOrganizeFiles(cmdId)
+                  pendingAutoCommandId = null
+                  lastAutoFlowNote = note
+                  autoFlowState = autoFlowController.onScreenOpened()
+                  pushLog("AUTO_FLOW", "সিস্টেম", note)
+                }
+              },
+              onDashListenClick = {
+                selectedTab = AppTab.HANDS_FREE
+                val hasMic =
+                  ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                  isTerminated = false
+                  actionGuard.isKillSwitchEnabled = false
+                  ActionGuard.shared.resetKillSwitch()
+                  loopAndKillGuard.resetKillSwitch()
+                  coreSafetyGuard.deactivateKillSwitch()
+                  stepOneGuard.resumeSystem()
+                  step1Guard.resume()
+                  liveSessionController.startLiveTurn()
+                } else {
+                  permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                }
+              },
+              onDashKillClick = {
+                isLiveCallActive = false
+                liveCallPausedForPhone = false
+                liveCallTurnCount = 0
+                pendingAutoCommandId = null
+                safeVoiceExecutor.clearPending()
+                isTerminated = true
+                actionGuard.isKillSwitchEnabled = true
+                ActionGuard.shared.engageKillSwitch("Dashboard control bar kill switch")
+                loopAndKillGuard.tripKillSwitch()
+                coreSafetyGuard.activateKillSwitch()
+                stepOneGuard.tripKillSwitch()
+                step1Guard.tripKillSwitch()
+                handsFreeOn = false
+                wakeListener.setEnabled(false)
+                voiceCycleManager.stopAllVoice()
+                neuralVoiceEngine?.stop()
+                step2TtsManager.stopSpeaking()
+                voiceEngine.stopVoice()
+                ambiencePlayer.stop()
+                ContinuousVoiceForegroundService.stopService(context)
+                OutsideControlBus.triggerKillSwitch()
+                OutsideSignalBus.triggerKill()
+                OutsideActionHub.tripKillSwitch()
+                liveSessionController.killLiveImmediately()
+                pushLog("TERMINATE", "সিস্টেম", "Kill Switch সক্রিয় করা হয়েছে।")
+              },
               latestPipelineTrace = latestPipelineTrace,
               latestToolJson = latestToolJson,
               overviewConfirmEnabled = overviewConfirmEnabled,
@@ -2488,14 +2685,73 @@ fun RishaMasterApp(
             )
 
           AppTab.SETTINGS ->
-            SettingsTabContent(
-              activeProvider = activeProvider,
-              apiKeys = apiKeys,
-              isDarkTheme = isDarkTheme,
-              selectedLanguageTag = selectedLanguageTag,
-              voiceProfile = moodConfig.voiceProfile,
-              voiceSpeed = moodConfig.speechRateMultiplier,
-              ambienceMode = ambienceMode,
+            if (showPersonaSecuritySettings) {
+              PersonaAndSecuritySettingsScreen(
+                initialState =
+                  PersonaSecuritySettingsState(
+                    voiceProfile = moodConfig.voiceProfile,
+                    voiceSpeed = moodConfig.speechRateMultiplier,
+                    ambienceMode = ambienceMode,
+                    ttsProxyUrl = ttsProxyUrl,
+                    commandTimeoutSec = commandTimeoutSec,
+                    hangoutTimeoutSec = hangoutTimeoutSec,
+                    liveCallTimeoutSec = liveCallTimeoutSec,
+                    mediumTrustThreshold = mediumTrustThreshold,
+                    highTrustThreshold = highTrustThreshold,
+                  ),
+                onSave = { updated ->
+                  val targetRole =
+                    if (updated.voiceProfile == VoiceProfile.FEMALE) CharacterRole.RISHA
+                    else CharacterRole.RIHAD
+                  selectCharacterRole(targetRole)
+                  val clampedSpeed = updated.voiceSpeed.coerceIn(0.9f, 1.2f)
+                  moodConfig = moodConfig.copy(speechRateMultiplier = clampedSpeed)
+                  appPrefs.setVoiceSpeed(clampedSpeed)
+                  ambienceMode = updated.ambienceMode
+                  appPrefs.setAmbienceMode(updated.ambienceMode.storageKey)
+                  if (!isTerminated) {
+                    ambiencePlayer.applyMode(updated.ambienceMode)
+                  }
+                  ttsProxyUrl = updated.ttsProxyUrl
+                  appPrefs.setTtsProxyUrl(updated.ttsProxyUrl)
+                  commandTimeoutSec = updated.commandTimeoutSec
+                  hangoutTimeoutSec = updated.hangoutTimeoutSec
+                  liveCallTimeoutSec = updated.liveCallTimeoutSec
+                  appPrefs.setCommandTimeoutSec(updated.commandTimeoutSec)
+                  appPrefs.setHangoutTimeoutSec(updated.hangoutTimeoutSec)
+                  appPrefs.setLiveCallTimeoutSec(updated.liveCallTimeoutSec)
+                  mediumTrustThreshold = updated.mediumTrustThreshold
+                  highTrustThreshold = updated.highTrustThreshold
+                  appPrefs.setMediumTrustThreshold(updated.mediumTrustThreshold)
+                  appPrefs.setHighTrustThreshold(updated.highTrustThreshold)
+                  safeVoiceExecutor.updateThresholds(
+                    medium = updated.mediumTrustThreshold,
+                    high = updated.highTrustThreshold,
+                  )
+                  pushLog("SETTINGS", "সিস্টেম", "Persona, Proxy, Timeout ও Security থ্রেশহোল্ড সংরক্ষিত হয়েছে।")
+                },
+                onPreviewVoice = { profile, speed ->
+                  val previewCfg = moodConfig.copy(voiceProfile = profile, speechRateMultiplier = speed)
+                  val text =
+                    if (profile == VoiceProfile.FEMALE) {
+                      "হ্যালো! আমি Elena। আপনার নতুন ভয়েস সেটিংস টেস্ট করা হচ্ছে।"
+                    } else {
+                      "হ্যালো! আমি Ethan। আপনার নতুন ভয়েস সেটিংস টেস্ট করা হচ্ছে।"
+                    }
+                  step2TtsManager.speak(text, previewCfg)
+                },
+                onBack = { showPersonaSecuritySettings = false },
+              )
+            } else {
+              SettingsTabContent(
+                onOpenPersonaSecuritySettings = { showPersonaSecuritySettings = true },
+                activeProvider = activeProvider,
+                apiKeys = apiKeys,
+                isDarkTheme = isDarkTheme,
+                selectedLanguageTag = selectedLanguageTag,
+                voiceProfile = moodConfig.voiceProfile,
+                voiceSpeed = moodConfig.speechRateMultiplier,
+                ambienceMode = ambienceMode,
               assistantMode = assistantMode,
               onSelectAssistantMode = { mode ->
                 assistantMode = mode
@@ -2524,6 +2780,11 @@ fun RishaMasterApp(
                 }
               },
               onPreviewVoice = previewCurrentVoice,
+              ttsProxyUrl = ttsProxyUrl,
+              onSaveTtsProxyUrl = { url ->
+                ttsProxyUrl = url
+                appPrefs.setTtsProxyUrl(url)
+              },
               memUserName = memUserName,
               memBirthday = memBirthday,
               memFavoriteFood = memFavoriteFood,
@@ -2560,6 +2821,7 @@ fun RishaMasterApp(
                 }
               },
             )
+            }
         }
       }
     }
@@ -2892,6 +3154,19 @@ private fun DashboardTabContent(
   voiceSpeed: Float = 1.0f,
   ambienceMode: AmbienceMode = AmbienceMode.OFF,
   onPreviewVoice: () -> Unit = {},
+  autoFlowState: AutoActionState = AutoActionState.Idle,
+  activeTalkMode: TalkMode = TalkMode.COMMAND_ONLY,
+  talkTimeoutSecOverride: Int? = null,
+  isLiveListening: Boolean = false,
+  pendingAutoSummaryBn: String? = null,
+  hasPendingAutoConfirmation: Boolean = false,
+  lastAutoFlowNote: String? = null,
+  lastPatchProposal: PatchProposal? = null,
+  onRescanAutoFlow: () -> Unit = {},
+  onRequestOrganizeAutoFlow: () -> Unit = {},
+  onConfirmAutoFlow: () -> Unit = {},
+  onDashListenClick: () -> Unit = {},
+  onDashKillClick: () -> Unit = {},
   latestPipelineTrace: List<PipelineTraceStep> = emptyList(),
   latestToolJson: String = "",
   overviewConfirmEnabled: Boolean,
@@ -2919,6 +3194,22 @@ private fun DashboardTabContent(
       color = MaterialTheme.colorScheme.onBackground,
       style = MaterialTheme.typography.headlineSmall,
       fontWeight = FontWeight.Bold,
+    )
+
+    AutoFlowSafetyCard(
+      autoState = autoFlowState,
+      activeTalkMode = activeTalkMode,
+      talkTimeoutSecOverride = talkTimeoutSecOverride,
+      isListening = isLiveListening,
+      hasPendingConfirmation = hasPendingAutoConfirmation,
+      pendingSummaryBn = pendingAutoSummaryBn,
+      lastStatusNote = lastAutoFlowNote,
+      lastPatchProposal = lastPatchProposal,
+      onRescan = onRescanAutoFlow,
+      onRequestOrganize = onRequestOrganizeAutoFlow,
+      onListenClick = onDashListenClick,
+      onConfirmClick = onConfirmAutoFlow,
+      onKillClick = onDashKillClick,
     )
 
     OwnerVoiceAndSelfUpdateCard(
@@ -3107,6 +3398,7 @@ private fun DashboardTabContent(
 
 @Composable
 private fun SettingsTabContent(
+  onOpenPersonaSecuritySettings: () -> Unit = {},
   activeProvider: AiProviderOption,
   apiKeys: Map<AiProviderOption, String>,
   isDarkTheme: Boolean,
@@ -3122,6 +3414,8 @@ private fun SettingsTabContent(
   onChangeVoiceSpeed: (Float) -> Unit = {},
   onSelectAmbienceMode: (AmbienceMode) -> Unit = {},
   onPreviewVoice: () -> Unit = {},
+  ttsProxyUrl: String = "",
+  onSaveTtsProxyUrl: (String) -> Unit = {},
   memUserName: String = "",
   memBirthday: String = "",
   memFavoriteFood: String = "",
@@ -3153,6 +3447,13 @@ private fun SettingsTabContent(
       ) {
         Text(if (revealKeys) "কী লুকান" else "কী দেখুন")
       }
+    }
+
+    Button(
+      onClick = onOpenPersonaSecuritySettings,
+      modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("open_persona_security_settings_button"),
+    ) {
+      Text("Persona, Proxy, Timeouts & Security Settings", fontWeight = FontWeight.SemiBold)
     }
 
     // ব্যক্তিগত মেমোরি কার্ড (লোকাল ডিভাইস স্টোরেজ — নাম, জন্মদিন, পছন্দের খাবার)
@@ -3243,6 +3544,8 @@ private fun SettingsTabContent(
           onChangeVoiceSpeed = onChangeVoiceSpeed,
           onSelectAmbienceMode = onSelectAmbienceMode,
           onPreviewVoice = onPreviewVoice,
+          ttsProxyUrl = ttsProxyUrl,
+          onSaveTtsProxyUrl = onSaveTtsProxyUrl,
         )
         Row(
           modifier = Modifier.fillMaxWidth(),

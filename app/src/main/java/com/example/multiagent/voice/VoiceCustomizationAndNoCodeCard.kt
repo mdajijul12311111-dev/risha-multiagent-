@@ -24,6 +24,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,8 +71,12 @@ fun VoiceCustomizationControls(
   onChangeVoiceSpeed: (Float) -> Unit,
   onSelectAmbienceMode: (AmbienceMode) -> Unit,
   onPreviewVoice: () -> Unit,
+  ttsProxyUrl: String = "",
+  onSaveTtsProxyUrl: (String) -> Unit = {},
 ) {
   val speedLabel = String.format(Locale.US, "%.2fx", voiceSpeed.coerceIn(0.9f, 1.2f))
+  var proxyDraft by remember(ttsProxyUrl) { mutableStateOf(ttsProxyUrl) }
+  var proxyStatus by remember { mutableStateOf<String?>(null) }
 
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Text(
@@ -171,6 +176,62 @@ fun VoiceCustomizationControls(
       )
       Spacer(Modifier.width(6.dp))
       Text("কণ্ঠস্বর ও গতি টেস্ট করুন")
+    }
+
+    Text(
+      text = "নিউরাল বাংলা TTS প্রক্সি URL (ঐচ্ছিক HTTPS)",
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    OutlinedTextField(
+      value = proxyDraft,
+      onValueChange = {
+        proxyDraft = it
+        proxyStatus = null
+      },
+      label = { Text("https://your-tts-proxy.example/speak") },
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth().testTag("settings_tts_proxy_input"),
+    )
+    Text(
+      text =
+        proxyStatus
+          ?: if (ttsProxyUrl.isNotBlank()) "HTTPS প্রক্সি সক্রিয় (ব্যর্থ হলে লোকাল বাংলা TTS চলবে)।"
+          else "ফাঁকা রাখলে লোকাল Android বাংলা TTS স্বয়ংক্রিয়ভাবে চলবে।",
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedButton(
+        onClick = {
+          proxyDraft = ""
+          onSaveTtsProxyUrl("")
+          proxyStatus = "লোকাল বাংলা TTS মোডে ফেরত নেওয়া হয়েছে।"
+        },
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_tts_proxy_clear_button"),
+      ) {
+        Text("লোকাল TTS")
+      }
+      Button(
+        onClick = {
+          val candidate = proxyDraft.trim()
+          if (candidate.isEmpty() || RealisticVoiceProtocol.isValidHttpsEndpoint(candidate)) {
+            onSaveTtsProxyUrl(candidate)
+            proxyStatus =
+              if (candidate.isEmpty()) "লোকাল বাংলা TTS সংরক্ষিত।"
+              else "HTTPS প্রক্সি সংরক্ষিত হয়েছে।"
+          } else {
+            proxyStatus = "শুধু বৈধ https:// URL দিন (HTTP অনুমোদিত নয়)।"
+          }
+        },
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_tts_proxy_save_button"),
+      ) {
+        Text("সংরক্ষণ")
+      }
     }
   }
 }
