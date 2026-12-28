@@ -91,6 +91,13 @@ class AppPreferences(context: Context) {
     prefs?.edit()?.putString(KEY_AMBIENCE_MODE, mode)?.apply()
   }
 
+  fun getAssistantModeName(): String =
+    prefs?.getString(KEY_ASSISTANT_MODE, "COMMAND_ONLY") ?: "COMMAND_ONLY"
+
+  fun setAssistantModeName(modeName: String) {
+    prefs?.edit()?.putString(KEY_ASSISTANT_MODE, modeName)?.apply()
+  }
+
   companion object {
     private const val PREFS_NAME = "risha_ui_preferences"
     private const val KEY_DARK_THEME = "dark_theme"
@@ -103,6 +110,7 @@ class AppPreferences(context: Context) {
     private const val KEY_VOICE_PROFILE = "voice_profile"
     private const val KEY_VOICE_SPEED = "voice_speed"
     private const val KEY_AMBIENCE_MODE = "ambience_mode"
+    private const val KEY_ASSISTANT_MODE = "assistant_mode"
     private const val NOTE_DELIMITER = "\u001F"
   }
 }

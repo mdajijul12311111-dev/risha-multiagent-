@@ -35,6 +35,14 @@ object SmartMessagingManager {
 
   private val wakePrefixes =
     listOf(
+      "hey elena",
+      "hey ethan",
+      "হেই এলেনা",
+      "হেই ইথান",
+      "elena",
+      "ethan",
+      "এলেনা",
+      "ইথান",
       "হেই রিশা",
       "হেই রিহাদ",
       "hey risha",

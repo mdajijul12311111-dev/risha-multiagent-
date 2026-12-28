@@ -48,7 +48,7 @@ class GeminiOnlyVoiceEngine(
 
   suspend fun askGeminiForVoice(
     userVoiceText: String,
-    roleName: String = "রিশা",
+    roleName: String = "Elena",
     moodLabel: String = "শান্ত সঙ্গী",
   ): Result<String> =
     withContext(Dispatchers.IO) {
@@ -63,53 +63,58 @@ class GeminiOnlyVoiceEngine(
       }
 
       runCatching {
-        val url =
-          URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
-        val conn =
-          (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("x-goog-api-key", apiKey)
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            doOutput = true
+        val candidateModels = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+        val systemPrompt =
+          "তুমি $roleName, একজন বাংলা ভয়েস অ্যাসিস্ট্যান্ট। মুড: $moodLabel। " +
+            "ভয়েসে শোনানোর উপযোগী সংক্ষিপ্ত, স্বাভাবিক ও পরিষ্কার বাংলায় উত্তর দাও। কোনো মার্কডাউন বা সিম্বল দিয়ো না।"
+
+        val payload =
+          JSONObject().apply {
+            put(
+              "systemInstruction",
+              JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))),
+            )
+            put(
+              "contents",
+              JSONArray()
+                .put(
+                  JSONObject()
+                    .put("parts", JSONArray().put(JSONObject().put("text", cleanInput)))
+                ),
+            )
           }
 
-        try {
-          val systemPrompt =
-            "তুমি $roleName, একজন বাংলা ভয়েস অ্যাসিস্ট্যান্ট। মুড: $moodLabel। " +
-              "ভয়েসে শোনানোর উপযোগী সংক্ষিপ্ত, স্বাভাবিক ও পরিষ্কার বাংলায় উত্তর দাও। কোনো মার্কডাউন বা সিম্বল দিয়ো না।"
-
-          val payload =
-            JSONObject().apply {
-              put(
-                "systemInstruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))),
-              )
-              put(
-                "contents",
-                JSONArray()
-                  .put(
-                    JSONObject()
-                      .put("parts", JSONArray().put(JSONObject().put("text", cleanInput)))
-                  ),
-              )
+        var lastError: String? = null
+        for (modelId in candidateModels) {
+          val url =
+            URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
+          val conn =
+            (url.openConnection() as HttpURLConnection).apply {
+              requestMethod = "POST"
+              setRequestProperty("Content-Type", "application/json; charset=utf-8")
+              setRequestProperty("x-goog-api-key", apiKey)
+              connectTimeout = 15_000
+              readTimeout = 20_000
+              doOutput = true
             }
-
-          conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-
-          val code = conn.responseCode
-          val stream =
-            if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-          val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-          if (code !in 200..299) {
-            error("Gemini ভয়েস কল ব্যর্থ (HTTP $code): $body")
+          try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream =
+              if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 200..299) {
+              return@runCatching parseGeminiResponseText(body)
+            }
+            lastError = "Gemini ভয়েস কল ব্যর্থ (HTTP $code): $body"
+            if (code != 404) {
+              error(lastError)
+            }
+          } finally {
+            conn.disconnect()
           }
-
-          parseGeminiResponseText(body)
-        } finally {
-          conn.disconnect()
         }
+        error(lastError ?: "Gemini মডেল খুঁজে পাওয়া যায়নি (HTTP 404)।")
       }
     }
 

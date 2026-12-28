@@ -42,7 +42,7 @@ import com.example.multiagent.step2.VoiceProfile
 import java.util.Locale
 
 private const val VAPI_WIDGET_TEMPLATE =
-  """<!-- Risa / Rishad Web Voice Widget (Replace placeholders with your own Vapi.ai public key & assistant ID) -->
+  """<!-- Elena / Ethan Web Voice Widget (Replace placeholders with your own Vapi.ai public key & assistant ID) -->
 <script>
   var vapiInstance = null;
   const assistant = "YOUR_ASSISTANT_ID";
@@ -87,13 +87,13 @@ fun VoiceCustomizationControls(
       FilterChip(
         selected = voiceProfile == VoiceProfile.FEMALE,
         onClick = { onSelectVoiceProfile(VoiceProfile.FEMALE) },
-        label = { Text("নারী (রিশা — আন্তরিক)") },
+        label = { Text("Elena (নারী)") },
         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_voice_female_chip"),
       )
       FilterChip(
         selected = voiceProfile == VoiceProfile.MALE,
         onClick = { onSelectVoiceProfile(VoiceProfile.MALE) },
-        label = { Text("পুরুষ (রিহাদ — গম্ভীর)") },
+        label = { Text("Ethan (পুরুষ)") },
         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_voice_male_chip"),
       )
     }
@@ -219,7 +219,7 @@ fun NoCodeVoiceSetupCard(
 
       Text(
         text =
-          "কোডিং ছাড়াই Risa / Rishad-এর মতো স্পষ্ট বাংলা কণ্ঠে কাস্টমার সার্ভিস চালু করতে নিচের রেডিমেড প্ল্যাটফর্মগুলো ব্যবহার করা যায়:",
+          "কোডিং ছাড়াই Elena / Ethan-এর মতো স্পষ্ট বাংলা কণ্ঠে কাস্টমার সার্ভিস চালু করতে নিচের রেডিমেড প্ল্যাটফর্মগুলো ব্যবহার করা যায়:",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -244,7 +244,7 @@ fun NoCodeVoiceSetupCard(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          val persona = if (voiceProfile == VoiceProfile.FEMALE) "রিশা (নারী)" else "রিহাদ (পুরুষ)"
+          val persona = if (voiceProfile == VoiceProfile.FEMALE) "Elena (নারী)" else "Ethan (পুরুষ)"
           val speedText = String.format(Locale.US, "%.2fx", voiceSpeed.coerceIn(0.9f, 1.2f))
           Text(
             text = "বর্তমান অ্যাপ সেটিং: $persona • গতি $speedText • ব্যাকগ্রাউন্ড ${ambienceMode.labelBn}",
@@ -271,7 +271,7 @@ fun NoCodeVoiceSetupCard(
               val clipboard =
                 context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
               clipboard?.setPrimaryClip(
-                ClipData.newPlainText("Risa Rishad Voice Widget", VAPI_WIDGET_TEMPLATE)
+                ClipData.newPlainText("Elena Ethan Voice Widget", VAPI_WIDGET_TEMPLATE)
               )
               copiedNotice = true
             }

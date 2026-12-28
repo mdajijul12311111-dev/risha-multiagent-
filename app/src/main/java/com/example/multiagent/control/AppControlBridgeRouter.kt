@@ -76,7 +76,7 @@ object AppControlBridgeRouter {
         bridge = AppControlBridge.ACCESSIBILITY_SERVICE,
         isFinancialSafetyBlocked = true,
         noteBn =
-          "আর্থিক অ্যাপ (bKash/Nagad/ব্যাংক) নিরাপত্তা গার্ড: Risa / Rishad স্বয়ংক্রিয় পেমেন্ট বা পিন টাইপ করে না।",
+          "আর্থিক অ্যাপ (bKash/Nagad/ব্যাংক) নিরাপত্তা গার্ড: Elena / Ethan স্বয়ংক্রিয় পেমেন্ট বা পিন টাইপ করে না।",
       )
     }
     return when {
@@ -152,7 +152,7 @@ fun FourBridgeControlCard(modifier: Modifier = Modifier) {
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
-        text = "Risa / Rishad — ৪টি অ্যাপ কন্ট্রোল সেতু (Control Bridges)",
+        text = "Elena / Ethan — ৪টি অ্যাপ কন্ট্রোল সেতু (Control Bridges)",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,

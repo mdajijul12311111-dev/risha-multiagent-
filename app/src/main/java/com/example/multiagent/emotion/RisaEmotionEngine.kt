@@ -225,7 +225,7 @@ fun EmotionEngineCard(currentEmotion: RisaEmotion, modifier: Modifier = Modifier
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
-        text = "Risa / Rishad — ৬টি আচরণগত ইমোশন ইঞ্জিন",
+        text = "Elena / Ethan — ৬টি আচরণগত ইমোশন ইঞ্জিন",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,

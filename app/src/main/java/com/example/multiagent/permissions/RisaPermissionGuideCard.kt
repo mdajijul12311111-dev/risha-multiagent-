@@ -35,7 +35,7 @@ fun RisaPermissionGuideCard(modifier: Modifier = Modifier) {
       PermissionGuideRow(
         titleBn = "১. মাইক্রোফোন (RECORD_AUDIO)",
         modeBn = "সক্রিয় রানটাইম পারমিশন",
-        detailBn = "Risa / Rishad-এর ভয়েস কমান্ড ও ডিকটেশন শোনার জন্য (ট্রিগার দিলে চালু হয়)।",
+        detailBn = "Elena / Ethan-এর ভয়েস কমান্ড ও ডিকটেশন শোনার জন্য (ট্রিগার দিলে চালু হয়)।",
       ),
       PermissionGuideRow(
         titleBn = "২. অ্যাক্সেসিবিলিটি সার্ভিস",
@@ -86,7 +86,7 @@ fun RisaPermissionGuideCard(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-          text = "Risa / Rishad — ৭টি পারমিশন ও নিরাপত্তা নীতি",
+          text = "Elena / Ethan — ৭টি পারমিশন ও নিরাপত্তা নীতি",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,

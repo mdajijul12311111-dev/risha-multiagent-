@@ -45,7 +45,27 @@ data class PendingCallConfirmation(
 object VoiceCallControlManager {
 
   private val wakePrefixes =
-    listOf("হেই রিশা", "হেই রিহাদ", "hey risha", "hey rihad", "hey risa", "রিশা", "রিহাদ", "risha", "risa", "rihad", "rishad")
+    listOf(
+      "hey elena",
+      "hey ethan",
+      "হেই এলেনা",
+      "হেই ইথান",
+      "elena",
+      "ethan",
+      "এলেনা",
+      "ইথান",
+      "হেই রিশা",
+      "হেই রিহাদ",
+      "hey risha",
+      "hey rihad",
+      "hey risa",
+      "রিশা",
+      "রিহাদ",
+      "risha",
+      "risa",
+      "rihad",
+      "rishad",
+    )
 
   private fun stripLeadingWake(text: String): String {
     var out = text.trim()

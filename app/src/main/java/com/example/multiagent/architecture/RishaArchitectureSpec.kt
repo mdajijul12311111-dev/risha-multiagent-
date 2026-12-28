@@ -106,7 +106,7 @@ fun RishaArchitectureCard(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Text(
-        text = "Risa / Rishad — ৩-স্তরের আর্কিটেকচার ব্লুপ্রিন্ট",
+        text = "Elena / Ethan — ৩-স্তরের আর্কিটেকচার ব্লুপ্রিন্ট",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,

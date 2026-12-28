@@ -13,30 +13,38 @@ class RihadOrRishaCharacterTest {
   fun identityMapsFromGenderCorrectly() {
     assertEquals(CharacterIdentity.RISHA, CharacterIdentity.fromGender(VoiceGender.FEMALE))
     assertEquals(CharacterIdentity.RIHAD, CharacterIdentity.fromGender(VoiceGender.MALE))
-    assertEquals("রিশা", CharacterIdentity.RISHA.banglaName)
-    assertEquals("রিহাদ", CharacterIdentity.RIHAD.banglaName)
+    assertEquals("Elena", CharacterIdentity.RISHA.banglaName)
+    assertEquals("Elena", CharacterIdentity.RISHA.englishName)
+    assertEquals("Ethan", CharacterIdentity.RIHAD.banglaName)
+    assertEquals("Ethan", CharacterIdentity.RIHAD.englishName)
   }
 
   @Test
   fun wakeMatcherDetectsAndStripsRishaAndRihad() {
     assertEquals(
       CharacterIdentity.RIHAD,
-      RihadRishaWakeMatcher.detectCalledIdentity("রিহাদ, ইউটিউব খোলো"),
+      RihadRishaWakeMatcher.detectCalledIdentity("Ethan, ইউটিউব খোলো"),
     )
     assertEquals(
       "ইউটিউব খোলো",
-      RihadRishaWakeMatcher.stripCharacterName("রিহাদ, ইউটিউব খোলো"),
+      RihadRishaWakeMatcher.stripCharacterName("Ethan, ইউটিউব খোলো"),
+    )
+    assertEquals(
+      CharacterIdentity.RIHAD,
+      RihadRishaWakeMatcher.detectCalledIdentity("রিহাদ, ইউটিউব খোলো"),
     )
 
     assertEquals(
       CharacterIdentity.RISHA,
-      RihadRishaWakeMatcher.detectCalledIdentity("Hey Risha, open settings"),
+      RihadRishaWakeMatcher.detectCalledIdentity("Hey Elena, open settings"),
     )
     assertEquals(
       "open settings",
-      RihadRishaWakeMatcher.stripCharacterName("Hey Risha, open settings"),
+      RihadRishaWakeMatcher.stripCharacterName("Hey Elena, open settings"),
     )
 
+    assertTrue(RihadRishaWakeMatcher.isCallingEither("এলেনাকে ডাকো"))
+    assertEquals("ডাকো", RihadRishaWakeMatcher.stripCharacterName("এলেনাকে ডাকো"))
     assertTrue(RihadRishaWakeMatcher.isCallingEither("রিশাকে ডাকো"))
     assertEquals("ডাকো", RihadRishaWakeMatcher.stripCharacterName("রিশাকে ডাকো"))
     assertFalse(RihadRishaWakeMatcher.isCallingEither("কেমন আছো"))

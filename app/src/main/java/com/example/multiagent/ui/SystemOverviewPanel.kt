@@ -3,6 +3,7 @@ package com.example.multiagent.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,7 +40,7 @@ data class SystemOverviewState(
   val outsideTriggersReady: Boolean = false,
   val killSwitchActive: Boolean = false,
   val activeMoodLabel: String = "Friendly & Clear",
-  val voiceProfileLabel: String = "মেয়ে ভয়েস",
+  val voiceProfileLabel: String = "Elena (Female)",
   val recentSummary: List<String> = emptyList(),
   val missingItems: List<Pair<String, () -> Unit>> = emptyList(),
 )
@@ -55,6 +56,8 @@ fun SystemOverviewPanel(
   val isListeningState =
     overview.micCurrentState.contains("Listening", ignoreCase = true) ||
       overview.micCurrentState.contains("শুন", ignoreCase = true)
+
+  val isEthanProfile = overview.voiceProfileLabel.contains("Ethan", ignoreCase = true)
 
   Column(
     modifier =
@@ -77,6 +80,25 @@ fun SystemOverviewPanel(
         modifier = Modifier.heightIn(min = 48.dp).testTag("overview_close_button"),
       ) {
         Text("In-App-এ ফিরুন")
+      }
+    }
+
+    // ডিসপ্লে ওভারভিউ হোলোগ্রাফিক প্রিভিউ (৬টি রেন্ডার ইফেক্ট স্বয়ংক্রিয়ভাবে চালু)
+    Surface(
+      color = MaterialTheme.colorScheme.surface,
+      shape = MaterialTheme.shapes.medium,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+      modifier = Modifier.fillMaxWidth().testTag("overview_holo_fx_card"),
+    ) {
+      Box(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        PremiumOrbView(
+          isSpeaking = isListeningState && !overview.killSwitchActive,
+          isEthanProfile = isEthanProfile,
+          modifier = Modifier.size(196.dp),
+        )
       }
     }
 

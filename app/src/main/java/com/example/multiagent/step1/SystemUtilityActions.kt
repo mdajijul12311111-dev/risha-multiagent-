@@ -104,7 +104,7 @@ object SystemUtilityActions {
     }
 
     if (lower.contains("জিমেইল") || lower.contains("gmail")) {
-      return SystemUtilityRequest.OpenGmailDraft("Risa / Rishad Draft")
+      return SystemUtilityRequest.OpenGmailDraft("Elena / Ethan Draft")
     }
 
     if (
@@ -118,7 +118,7 @@ object SystemUtilityActions {
           .replace(Regex("(?i)(ক্যালেন্ডারে|ক্যালেন্ডার|মিটিং সেট করো|মিটিং সেট|calendar|schedule meeting|add event)"), " ")
           .replace(Regex("\\s+"), " ")
           .trim()
-          .ifBlank { "Risa / Rishad Meeting" }
+          .ifBlank { "Elena / Ethan Meeting" }
       return SystemUtilityRequest.OpenCalendarDraft(cleanTitle)
     }
 

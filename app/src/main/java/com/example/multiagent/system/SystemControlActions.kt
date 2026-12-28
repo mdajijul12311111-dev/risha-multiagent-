@@ -145,7 +145,7 @@ object SystemControlActions {
   }
 
   // ১০. ক্যালেন্ডারে মিটিং/ইভেন্ট ড্রাফট খোলা (Intent.ACTION_INSERT — অতিরিক্ত WRITE_CALENDAR ছাড়া নিরাপদ)
-  fun openCalendarDraft(context: Context, title: String = "Risa / Rishad Meeting"): String {
+  fun openCalendarDraft(context: Context, title: String = "Elena / Ethan Meeting"): String {
     val intent =
       Intent(Intent.ACTION_INSERT)
         .setData(android.provider.CalendarContract.Events.CONTENT_URI)
@@ -161,7 +161,7 @@ object SystemControlActions {
   // ১১. Gmail / ইমেইল ড্রাফট খোলা (Intent.ACTION_SENDTO mailto:)
   fun openGmailDraft(
     context: Context,
-    subject: String = "Risa / Rishad Email",
+    subject: String = "Elena / Ethan Email",
     body: String = "",
   ): String {
     val intent =

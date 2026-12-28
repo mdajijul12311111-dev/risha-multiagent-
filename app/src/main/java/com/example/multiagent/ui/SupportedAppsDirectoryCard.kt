@@ -71,7 +71,7 @@ fun SupportedAppsDirectoryCard(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-          text = "Risa / Rishad — সমর্থিত অ্যাপসমূহ (Supported Apps)",
+          text = "Elena / Ethan — সমর্থিত অ্যাপসমূহ (Supported Apps)",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,
@@ -116,7 +116,7 @@ fun SupportedAppsDirectoryCard(modifier: Modifier = Modifier) {
       ) {
         Text(
           text =
-            "দ্রষ্টব্য: বিকাশ, নগদ, রকেট বা ব্যাংকিং অ্যাপের Screen Security ও আর্থিক নিরাপত্তার কারণে Risa / Rishad কখনোই ভেতরে ঢুকে পিন কোড দেওয়া বা টাকা লেনদেন করে না।",
+            "দ্রষ্টব্য: বিকাশ, নগদ, রকেট বা ব্যাংকিং অ্যাপের Screen Security ও আর্থিক নিরাপত্তার কারণে Elena / Ethan কখনোই ভেতরে ঢুকে পিন কোড দেওয়া বা টাকা লেনদেন করে না।",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onErrorContainer,
           modifier = Modifier.padding(10.dp),

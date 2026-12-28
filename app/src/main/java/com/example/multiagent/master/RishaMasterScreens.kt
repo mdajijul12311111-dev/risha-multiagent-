@@ -157,6 +157,11 @@ import com.example.multiagent.emotion.RisaEmotionEngine
 import com.example.multiagent.pipeline.MultiIntentPipelineEngine
 import com.example.multiagent.pipeline.PipelineTraceCard
 import com.example.multiagent.pipeline.PipelineTraceStep
+import com.example.multiagent.mode.AssistantMode
+import com.example.multiagent.mode.HangoutModeGate
+import com.example.multiagent.security.OwnerVoiceAndSelfUpdateCard
+import com.example.multiagent.support.CustomerSupportFlowCard
+import com.example.multiagent.support.CustomerSupportManager
 import com.example.multiagent.system.SystemControlActions
 import com.example.multiagent.today.TodayRishaSpecCard
 import com.example.multiagent.ui.RishaLiveAssistantLogic
@@ -251,7 +256,7 @@ fun RishaMasterApp(
 
   var selectedTab by remember { mutableStateOf(AppTab.HANDS_FREE) }
   var showSystemOverview by remember { mutableStateOf(false) }
-  var useOrbLayout by remember { mutableStateOf(false) }
+  var useOrbLayout by remember { mutableStateOf(true) }
   var permissionItems by remember {
     mutableStateOf(FeaturePermissionController.getAllStatuses(context))
   }
@@ -278,7 +283,16 @@ fun RishaMasterApp(
     mutableStateMapOf<AiProviderOption, String>().apply { putAll(keyRepo.getAllKeys()) }
   }
 
-  var activeRole by remember { mutableStateOf(CharacterRole.RISHA) }
+  val initialVoiceProfile =
+    remember {
+      if (appPrefs.getVoiceProfileName() == VoiceProfile.MALE.name) VoiceProfile.MALE
+      else VoiceProfile.FEMALE
+    }
+  var activeRole by remember {
+    mutableStateOf(
+      if (initialVoiceProfile == VoiceProfile.MALE) CharacterRole.RIHAD else CharacterRole.RISHA
+    )
+  }
   var currentMood by remember { mutableStateOf(EmotionalMood.CALM) }
   var isTerminated by remember { mutableStateOf(false) }
   var isSpeaking by remember { mutableStateOf(false) }
@@ -307,21 +321,19 @@ fun RishaMasterApp(
     mutableStateListOf(
       MasterChatEntry(
         tag = "READY",
-        sender = "রিশা",
-        message = "রিশা ও রিহাদ প্রস্তুত। Hands-Free বা Chat থেকে কমান্ড দিন।",
+        sender = if (initialVoiceProfile == VoiceProfile.MALE) "Ethan" else "Elena",
+        message = "Elena ও Ethan প্রস্তুত। নাম পরিবর্তন করলে স্বয়ংক্রিয়ভাবে মেল/ফিমেল ভয়েস পরিবর্তন হবে।",
       )
     )
   }
 
   var voiceTurnUi by remember { mutableStateOf(AssistantTurnUi()) }
   var liveTurnState by remember { mutableStateOf(LiveTurnUiState()) }
-  val initialVoiceProfile =
-    remember {
-      if (appPrefs.getVoiceProfileName() == VoiceProfile.MALE.name) VoiceProfile.MALE
-      else VoiceProfile.FEMALE
-    }
   val initialVoiceSpeed = remember { appPrefs.getVoiceSpeed() }
   var ambienceMode by remember { mutableStateOf(AmbienceMode.fromKey(appPrefs.getAmbienceMode())) }
+  var assistantMode by remember {
+    mutableStateOf(HangoutModeGate.fromName(appPrefs.getAssistantModeName()))
+  }
   var moodConfig by remember {
     mutableStateOf(
       VoiceMoodConfig(
@@ -330,12 +342,18 @@ fun RishaMasterApp(
       )
     )
   }
+  val selectCharacterRole: (CharacterRole) -> Unit = { role ->
+    activeRole = role
+    val profile = if (role.isFemale) VoiceProfile.FEMALE else VoiceProfile.MALE
+    moodConfig = moodConfig.copy(voiceProfile = profile)
+    appPrefs.setVoiceProfileName(profile.name)
+  }
   val previewCurrentVoice: () -> Unit = {
     val sampleText =
       if (moodConfig.voiceProfile == VoiceProfile.FEMALE) {
-        "হ্যালো! আমি রিশা। আমি এখন আপনার নির্বাচিত কণ্ঠস্বর ও গতিতে বাংলা বলছি।"
+        "হ্যালো! আমি Elena। আমি এখন ফিমেল ভয়েস ও আপনার নির্বাচিত গতিতে কথা বলছি।"
       } else {
-        "নমস্কার। আমি রিহাদ। আমি এখন আপনার নির্বাচিত কণ্ঠস্বর ও গতিতে কথা বলছি।"
+        "হ্যালো! আমি Ethan। আমি এখন মেল ভয়েস ও আপনার নির্বাচিত গতিতে কথা বলছি।"
       }
     step2TtsManager.speak(sampleText, moodConfig)
   }
@@ -534,7 +552,7 @@ fun RishaMasterApp(
       }
     }
 
-    val (voiceOk, voiceReason) = voiceGuard.verify()
+    val (voiceOk, voiceReason) = voiceGuard.verifySpokenInput(clean)
     if (!voiceOk) {
       pushLog("VOICE_LOCK", "গার্ড", voiceReason)
       speak(voiceReason)
@@ -542,16 +560,19 @@ fun RishaMasterApp(
     }
 
     if (MasterAdultContentGuard.isBlocked(clean)) {
-      val msg = "১৮+ বা সংবেদনশীল কন্টেন্টে রিশা বা রিহাদ সাড়া দেবে না।"
+      val msg = "১৮+ বা সংবেদনশীল কন্টেন্টে Elena বা Ethan সাড়া দেবে না।"
       pushLog("18+", "গার্ড", msg)
       speak(msg)
       return
     }
 
-    activeRole = CharacterRole.detectFromText(clean, fallback = activeRole)
+    val detectedRole = CharacterRole.detectFromText(clean, fallback = activeRole)
+    if (detectedRole != activeRole) {
+      selectCharacterRole(detectedRole)
+    }
     val name = activeRole.banglaName
     if (!CharacterRole.hasWakeName(clean)) {
-      val msg = "আমাকে '$name' বলে ডাকিসনি কেন? আগে নাম ধরে ডাক, তারপর বলবো!"
+      val msg = "আমাকে '$name' বলে ডাকুন, তারপর কমান্ড দিন!"
       pushLog("WAKE", name, msg)
       speak(msg)
       return
@@ -946,7 +967,30 @@ fun RishaMasterApp(
             speak(aiReply)
           }
           .onFailure { err ->
-            val fallbackMsg = err.message ?: "AI সার্ভারে সংযোগ করা যায়নি।"
+            val errMsg = err.message.orEmpty()
+            if (activeProvider == AiProviderOption.GEMINI && errMsg.contains("404")) {
+              val firebaseFallback =
+                runCatching {
+                  firebaseAiAssistant.streamReply(
+                    userMessage =
+                      "তুমি এখন ${activeRole.banglaName}। মুড: ${currentMood.label}। $clean",
+                    persona =
+                      if (activeRole == CharacterRole.RISHA) AgentPersona.CUTE_ROMANTIC
+                      else AgentPersona.CALM_STRATEGIST,
+                    userName = memUserName,
+                    pinnedMemory = appPrefs.buildMemorySummary(),
+                    currentPackage = null,
+                    onPartialText = {},
+                  )
+                }
+              firebaseFallback
+                .onSuccess { aiReply ->
+                  pushLog("Gemini (Fallback)", name, aiReply)
+                  speak(aiReply)
+                  return@onFailure
+                }
+            }
+            val fallbackMsg = errMsg.ifBlank { "AI সার্ভারে সংযোগ করা যায়নি।" }
             pushLog("API_ERR", name, fallbackMsg)
             speak(fallbackMsg)
           }
@@ -1293,17 +1337,33 @@ fun RishaMasterApp(
             }
             policy is VisionPolicyResult.UnsupportedOnCurrentPlatform -> policy.reasonBn
             else -> {
-              val utilityReq = plan.utilityRequests.firstOrNull() ?: SystemUtilityActions.parseRequest(spokenText)
-              if (utilityReq != null) {
-                SystemUtilityActions.execute(context.applicationContext, utilityReq)
-              } else {
-                RishaLiveAssistantLogic.buildShortAssistantReply(
-                  spokenText = spokenText,
-                  parsed = parsed,
-                  mood = nextMood,
-                  step1Controller = step1Controller,
-                )
-              }
+              val modePolicy = HangoutModeGate.policyFor(assistantMode)
+              val utilityReq =
+                if (modePolicy.allowDeviceActions) {
+                  plan.utilityRequests.firstOrNull() ?: SystemUtilityActions.parseRequest(spokenText)
+                } else {
+                  null
+                }
+              val rawReply =
+                if (utilityReq != null) {
+                  SystemUtilityActions.execute(context.applicationContext, utilityReq)
+                } else {
+                  val kbText = CustomerSupportManager.loadKb(context.applicationContext)
+                  val kbHit = CustomerSupportManager.findAnswerInKb(spokenText, kbText)
+                  when {
+                    CustomerSupportManager.isOrderIntent(spokenText) ->
+                      "অর্ডার নিশ্চিত করতে আপনার নাম, ফোন নম্বর এবং ঠিকানা জানান, অথবা ড্যাশবোর্ডের Support কার্ড থেকে WhatsApp-এ পাঠান।"
+                    kbHit != null -> kbHit
+                    else ->
+                      RishaLiveAssistantLogic.buildShortAssistantReply(
+                        spokenText = spokenText,
+                        parsed = parsed,
+                        mood = nextMood,
+                        step1Controller = step1Controller,
+                      )
+                  }
+                }
+              HangoutModeGate.trimToMaxSentences(rawReply, modePolicy.maxReplySentences)
             }
           }
         appendLiveLog("আপনি: $spokenText")
@@ -1483,7 +1543,7 @@ fun RishaMasterApp(
     containerColor = MaterialTheme.colorScheme.background,
     bottomBar = {
       NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        AppTab.entries.forEach { tab ->
+        AppTab.entries.filter { it != AppTab.CHAT }.forEach { tab ->
           NavigationBarItem(
             selected = selectedTab == tab,
             onClick = {
@@ -1827,7 +1887,7 @@ fun RishaMasterApp(
                 // কথা বলার মাঝখানে চাপলে সাথে সাথে TTS থামিয়ে ইন্টারাপ্ট লিসেনিং
                 if (liveAvatarState == AvatarState.SPEAKING) {
                   step2TtsManager.stopSpeaking()
-                  appendLiveLog("ইন্টারাপ্ট: Risa/Rishad-এর কথা থামিয়ে আপনার কথা শোনা হচ্ছে।")
+                  appendLiveLog("ইন্টারাপ্ট: Elena / Ethan-এর কথা থামিয়ে আপনার কথা শোনা হচ্ছে।")
                 }
                 step1Guard.resume()
                 isTerminated = false
@@ -2052,7 +2112,7 @@ fun RishaMasterApp(
                 isLiveCallPausedForPhone = liveCallPausedForPhone,
                 onToggleLiveCall = onToggleLiveCall,
                 onCopyMessage = { text ->
-                  val ok = SmartMessagingManager.copyToClipboard(context, "Risa Reply", text)
+                  val ok = SmartMessagingManager.copyToClipboard(context, "Elena Reply", text)
                   appendLiveLog(if (ok) "ক্লিপবোর্ডে কপি করা হয়েছে।" else "কপি করা যায়নি।")
                 },
                 onShareMessage = { text ->
@@ -2204,14 +2264,10 @@ fun RishaMasterApp(
                   OutsidePermissionHelper.openAppNotificationSettings(context.applicationContext)
                 },
                 onToggleVoiceProfile = {
-                  val nextProfile =
-                    if (moodConfig.voiceProfile == VoiceProfile.FEMALE) VoiceProfile.MALE
-                    else VoiceProfile.FEMALE
-                  moodConfig = moodConfig.copy(voiceProfile = nextProfile)
-                  appPrefs.setVoiceProfileName(nextProfile.name)
-                  activeRole =
-                    if (nextProfile == VoiceProfile.FEMALE) CharacterRole.RISHA
-                    else CharacterRole.RIHAD
+                  val nextRole =
+                    if (activeRole == CharacterRole.RISHA) CharacterRole.RIHAD
+                    else CharacterRole.RISHA
+                  selectCharacterRole(nextRole)
                 },
                 onToggleMoodLock = {
                   moodConfig = moodConfig.copy(lockMood = !moodConfig.lockMood)
@@ -2236,7 +2292,7 @@ fun RishaMasterApp(
               logs = logs,
               commandText = commandText,
               liveTurnState = liveTurnState,
-              onSelectRole = { activeRole = it },
+              onSelectRole = selectCharacterRole,
               onCommandTextChange = { commandText = it },
               onSendCommand = {
                 val text = commandText
@@ -2275,6 +2331,7 @@ fun RishaMasterApp(
 
           AppTab.DASHBOARD ->
             DashboardTabContent(
+              voiceGuard = voiceGuard,
               serviceConnected = serviceConnected,
               bgVoiceServiceRunning = bgVoiceServiceRunning,
               outsideControlRunning =
@@ -2439,16 +2496,20 @@ fun RishaMasterApp(
               voiceProfile = moodConfig.voiceProfile,
               voiceSpeed = moodConfig.speechRateMultiplier,
               ambienceMode = ambienceMode,
+              assistantMode = assistantMode,
+              onSelectAssistantMode = { mode ->
+                assistantMode = mode
+                appPrefs.setAssistantModeName(mode.name)
+              },
               onToggleDarkTheme = onToggleDarkTheme,
               onSelectLanguage = { tag ->
                 selectedLanguageTag = tag
                 appPrefs.setLanguageTag(tag)
               },
               onSelectVoiceProfile = { profile ->
-                moodConfig = moodConfig.copy(voiceProfile = profile)
-                appPrefs.setVoiceProfileName(profile.name)
-                activeRole =
+                val targetRole =
                   if (profile == VoiceProfile.FEMALE) CharacterRole.RISHA else CharacterRole.RIHAD
+                selectCharacterRole(targetRole)
               },
               onChangeVoiceSpeed = { speed ->
                 val clamped = speed.coerceIn(0.9f, 1.2f)
@@ -2684,13 +2745,13 @@ private fun ChatTabContent(
       FilterChip(
         selected = activeRole == CharacterRole.RISHA,
         onClick = { onSelectRole(CharacterRole.RISHA) },
-        label = { Text("রিশা (মেয়ে)") },
+        label = { Text("Elena (Female)") },
         modifier = Modifier.heightIn(min = 48.dp).testTag("role_chip_risha"),
       )
       FilterChip(
         selected = activeRole == CharacterRole.RIHAD,
         onClick = { onSelectRole(CharacterRole.RIHAD) },
-        label = { Text("রিহাদ (ছেলে)") },
+        label = { Text("Ethan (Male)") },
         modifier = Modifier.heightIn(min = 48.dp).testTag("role_chip_rihad"),
       )
       Spacer(modifier = Modifier.weight(1f))
@@ -2797,7 +2858,7 @@ private fun ChatTabContent(
       OutlinedTextField(
         value = commandText,
         onValueChange = onCommandTextChange,
-        placeholder = { Text("রিশা বা রিহাদকে কমান্ড দিন...") },
+        placeholder = { Text("Elena বা Ethan-কে কমান্ড দিন...") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
         keyboardActions = KeyboardActions(onSend = { onSendCommand() }),
@@ -2819,6 +2880,7 @@ private fun ChatTabContent(
 
 @Composable
 private fun DashboardTabContent(
+  voiceGuard: OwnerVoiceGuard,
   serviceConnected: Boolean,
   bgVoiceServiceRunning: Boolean,
   outsideControlRunning: Boolean,
@@ -2859,38 +2921,11 @@ private fun DashboardTabContent(
       fontWeight = FontWeight.Bold,
     )
 
-    Card(
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          text = "AccessibilityService: ${if (serviceConnected) "যুক্ত আছে" else "বন্ধ আছে"}",
-          color =
-            if (serviceConnected) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.primary,
-          style = MaterialTheme.typography.titleSmall,
-        )
-        OutlinedTextField(
-          value = ownerPhrase,
-          onValueChange = onOwnerPhraseChange,
-          label = { Text("মালিকের ভয়েস ফ্রেজ") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("owner_phrase_input"),
-        )
-        Text(
-          text = "ইউজার ভয়েস ম্যাচ স্কোর: ${"%.2f".format(voiceScore)}",
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Slider(
-          value = voiceScore,
-          onValueChange = onVoiceScoreChange,
-          valueRange = 0f..1f,
-          modifier = Modifier.testTag("voice_score_slider"),
-        )
-      }
-    }
+    OwnerVoiceAndSelfUpdateCard(
+      voiceGuard = voiceGuard,
+      ownerPhrase = ownerPhrase,
+      onOwnerPhraseChange = onOwnerPhraseChange,
+    )
 
     Card(
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -3032,6 +3067,8 @@ private fun DashboardTabContent(
       onPreviewVoice = onPreviewVoice,
     )
 
+    CustomerSupportFlowCard()
+
     EmotionEngineCard(currentEmotion = currentEmotion)
 
     PipelineTraceCard(trace = latestPipelineTrace, toolJson = latestToolJson)
@@ -3077,6 +3114,8 @@ private fun SettingsTabContent(
   voiceProfile: VoiceProfile,
   voiceSpeed: Float = 1.0f,
   ambienceMode: AmbienceMode = AmbienceMode.OFF,
+  assistantMode: AssistantMode = AssistantMode.COMMAND_ONLY,
+  onSelectAssistantMode: (AssistantMode) -> Unit = {},
   onToggleDarkTheme: (Boolean) -> Unit,
   onSelectLanguage: (String) -> Unit,
   onSelectVoiceProfile: (VoiceProfile) -> Unit,
@@ -3131,7 +3170,7 @@ private fun SettingsTabContent(
           color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-          text = "আপনার ডিভাইসে লোকালি সেভ থাকে (ক্লাউড Vector DB নয়) এবং প্রতিটি AI উত্তরে Risa / Rishad এটি মনে রাখে।",
+          text = "আপনার ডিভাইসে লোকালি সেভ থাকে এবং প্রতিটি উত্তরে Elena / Ethan এটি মনে রাখে।",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -3222,6 +3261,38 @@ private fun SettingsTabContent(
             modifier = Modifier.heightIn(min = 48.dp).testTag("settings_lang_en_chip"),
           )
         }
+        Text(
+          text = "সহকারী মোড (Hangout Mode Gate)",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          AssistantMode.entries.forEach { mode ->
+            FilterChip(
+              selected = assistantMode == mode,
+              onClick = { onSelectAssistantMode(mode) },
+              label = { Text(mode.labelBn) },
+              modifier =
+                Modifier.weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("settings_mode_${mode.name.lowercase()}_chip"),
+            )
+          }
+        }
+        val activeModePolicy = HangoutModeGate.policyFor(assistantMode)
+        Text(
+          text =
+            if (activeModePolicy.allowDeviceActions)
+              "কমান্ড মোড: ডিভাইস অ্যাকশন চালু • সর্বোচ্চ ${activeModePolicy.maxReplySentences} বাক্যে উত্তর।"
+            else
+              "আড্ডা / চ্যাট মোড: ডিভাইস অ্যাকশন বন্ধ • সর্বোচ্চ ${activeModePolicy.maxReplySentences} বাক্যে স্বাভাবিক আলাপ।",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
 

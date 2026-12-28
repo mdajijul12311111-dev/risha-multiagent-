@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-const val AGENT_NAME = "Risha"
+const val AGENT_NAME = "Elena"
 
 enum class SafeAction(
   val commandKeyword: String,

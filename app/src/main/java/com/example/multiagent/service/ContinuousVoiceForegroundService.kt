@@ -148,7 +148,7 @@ class ContinuousVoiceForegroundService : Service() {
     ServiceCompat.startForeground(
       this,
       NOTIFICATION_ID,
-      buildNotification("রিশা/রিহাদ ভয়েস সার্ভিস সক্রিয়"),
+      buildNotification("Elena/Ethan ভয়েস সার্ভিস সক্রিয়"),
       fgType,
     )
     _isRunning.value = true

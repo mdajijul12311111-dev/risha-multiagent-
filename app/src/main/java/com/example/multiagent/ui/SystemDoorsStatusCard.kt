@@ -42,7 +42,7 @@ fun SystemDoorsStatusCard(modifier: Modifier = Modifier) {
         title = "১. Accessibility Service",
         status = "সক্রিয় (অনুমতি দিলে)",
         detail =
-          "Risa / Rishad স্ক্রিনের লেখা পড়তে, স্ক্রল করতে এবং নির্দিষ্ট X, Y অবস্থানে ট্যাপ/ক্লিক করতে পারে।",
+          "Elena / Ethan স্ক্রিনের লেখা পড়তে, স্ক্রল করতে এবং নির্দিষ্ট X, Y অবস্থানে ট্যাপ/ক্লিক করতে পারে।",
       ),
       SystemDoorItem(
         icon = Icons.Filled.Settings,
@@ -77,7 +77,7 @@ fun SystemDoorsStatusCard(modifier: Modifier = Modifier) {
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Text(
-        text = "Risa / Rishad — ৪টি সিস্টেম কন্ট্রোল দরজা",
+        text = "Elena / Ethan — ৪টি সিস্টেম কন্ট্রোল দরজা",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,

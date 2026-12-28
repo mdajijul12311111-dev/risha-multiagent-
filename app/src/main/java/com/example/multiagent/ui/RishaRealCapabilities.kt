@@ -67,7 +67,7 @@ fun RishaRealCapabilitiesCard(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Text(
-        text = "রিশা ও রিহাদের প্রকৃত সক্ষমতা",
+        text = "Elena ও Ethanের প্রকৃত সক্ষমতা",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,

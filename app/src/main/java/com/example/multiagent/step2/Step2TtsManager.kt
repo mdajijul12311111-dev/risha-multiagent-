@@ -116,10 +116,31 @@ class Step2TtsManager(
     return pitch to rate
   }
 
+  private fun applyVoiceGender(engine: TextToSpeech, profile: VoiceProfile) {
+    runCatching {
+      val currentLocale = engine.language ?: Locale.getDefault()
+      val voices = engine.voices ?: return
+      val matchingLocaleVoices =
+        voices.filter { it.locale?.language == currentLocale.language && !it.isNetworkConnectionRequired }
+      val pool = if (matchingLocaleVoices.isNotEmpty()) matchingLocaleVoices else voices.toList()
+      val wantFemale = profile == VoiceProfile.FEMALE
+      val picked =
+        pool.firstOrNull { v ->
+          val n = v.name.lowercase(Locale.ROOT)
+          if (wantFemale) n.contains("female") || n.contains("#female") || n.contains("-f") || n.contains("wavenet-a") || n.contains("wavenet-c")
+          else n.contains("male") && !n.contains("female") || n.contains("#male") || n.contains("-m") || n.contains("wavenet-b") || n.contains("wavenet-d")
+        }
+      if (picked != null) {
+        engine.voice = picked
+      }
+    }
+  }
+
   fun speak(message: String, config: VoiceMoodConfig) {
     if (config.silentMode || message.isBlank() || !ready) return
     val engine = tts ?: return
 
+    applyVoiceGender(engine, config.voiceProfile)
     val (pitch, rate) = computePitchAndRate(config)
     engine.setPitch(pitch)
     engine.setSpeechRate(rate)
@@ -135,6 +156,7 @@ class Step2TtsManager(
     if (config.silentMode || message.isBlank() || !ready) return
     val engine = tts ?: return
 
+    applyVoiceGender(engine, config.voiceProfile)
     val profilePitchOffset = if (config.voiceProfile == VoiceProfile.MALE) -0.15f else 0.04f
     val blendedPitch = (pitchOverride + profilePitchOffset).coerceIn(0.75f, 1.30f)
     val blendedRate = (rateOverride * config.speechRateMultiplier.coerceIn(0.9f, 1.2f)).coerceIn(0.80f, 1.30f)

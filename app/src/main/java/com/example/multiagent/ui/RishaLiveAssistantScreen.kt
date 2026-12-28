@@ -2,6 +2,7 @@ package com.example.multiagent.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,10 +13,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HeadsetMic
@@ -23,12 +26,20 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -84,7 +95,7 @@ object RishaLiveAssistantLogic {
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun RishaLiveAssistantScreen(
   liveUi: LiveTurnUiState,
@@ -109,6 +120,8 @@ fun RishaLiveAssistantScreen(
   onToggleLiveCall: () -> Unit = {},
 ) {
   val isListening = liveUi.phase == LiveSessionPhase.LIVE_LISTENING
+  var renderConfig by remember { mutableStateOf(HoloRenderConfig()) }
+  var showFxSheet by remember { mutableStateOf(false) }
 
   Column(
     modifier = modifier.fillMaxSize().padding(16.dp),
@@ -119,19 +132,35 @@ fun RishaLiveAssistantScreen(
       modifier = Modifier.fillMaxWidth(),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = "Risha & Rihad",
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onBackground,
-        )
-        Text(
-          text =
-            "${avatarState.label} • Outside: ${if (outsideRunning) "ON" else "OFF"} • ${moodConfig.voiceProfile.labelBn} • ${moodConfig.mood.labelBn}",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.primary,
-        )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Elena & Ethan",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+          )
+          Text(
+            text =
+              "${avatarState.label} • Outside: ${if (outsideRunning) "ON" else "OFF"} • ${if (moodConfig.voiceProfile == VoiceProfile.FEMALE) "Elena (Female)" else "Ethan (Male)"}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        IconButton(
+          onClick = { showFxSheet = true },
+          modifier = Modifier.testTag("live_fx_settings_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.AutoAwesome,
+            contentDescription = "হোলোগ্রাফিক FX সেটিংস",
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        }
       }
 
       FlowRow(
@@ -158,7 +187,9 @@ fun RishaLiveAssistantScreen(
           modifier = Modifier.heightIn(min = 48.dp).testTag("live_voice_profile_button"),
         ) {
           Text(
-            text = if (moodConfig.voiceProfile == VoiceProfile.FEMALE) "মেয়ে" else "ছেলে",
+            text =
+              if (moodConfig.voiceProfile == VoiceProfile.FEMALE) "Elena (Female)"
+              else "Ethan (Male)",
             color = MaterialTheme.colorScheme.onBackground,
           )
         }
@@ -253,6 +284,27 @@ fun RishaLiveAssistantScreen(
           }
         }
       }
+    }
+
+    // 6-stage Holographic Orb preview (Instancing, PBR, Reflections, Bloom, Light Shafts, Color Grading)
+    Box(
+      modifier = Modifier.fillMaxWidth(),
+      contentAlignment = Alignment.Center,
+    ) {
+      val liveOrbColor =
+        when (avatarState) {
+          AvatarState.LISTENING -> MaterialTheme.colorScheme.tertiary
+          AvatarState.SPEAKING -> MaterialTheme.colorScheme.secondary
+          AvatarState.STOPPED -> MaterialTheme.colorScheme.error
+          else -> MaterialTheme.colorScheme.primary
+        }
+      HolographicParticleOrb(
+        avatarState = avatarState,
+        orbColor = liveOrbColor,
+        micRmsDb = liveUi.micRmsDb,
+        renderConfig = renderConfig,
+        modifier = Modifier.size(156.dp),
+      )
     }
 
     // লাইভ অবস্থা ও ট্রান্সক্রিপ্ট কার্ড
@@ -377,6 +429,19 @@ fun RishaLiveAssistantScreen(
       Icon(Icons.Filled.Stop, contentDescription = "Stop or Kill Switch")
       Spacer(Modifier.width(8.dp))
       Text("Stop / Kill Switch", fontWeight = FontWeight.ExtraBold)
+    }
+  }
+
+  if (showFxSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showFxSheet = false },
+      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+      HoloRenderFxSheetContent(
+        config = renderConfig,
+        onUpdateConfig = { renderConfig = it },
+      )
+      Spacer(Modifier.height(16.dp))
     }
   }
 }

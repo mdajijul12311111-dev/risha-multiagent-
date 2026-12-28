@@ -104,22 +104,49 @@ class OwnerVoiceGuard(context: Context, private val threshold: Float = 0.80f) {
     context.applicationContext.getSharedPreferences("risha_voice_lock", Context.MODE_PRIVATE)
 
   var enrolledPhrase: String
-    get() = prefs.getString("owner_phrase", "রিশা আমি মালিক").orEmpty()
+    get() = prefs.getString("owner_phrase", "Elena আমি মালিক").orEmpty()
     set(value) = prefs.edit().putString("owner_phrase", value.trim()).apply()
 
   var currentMatchScore: Float
     get() = prefs.getFloat("voice_score", 0.88f)
     set(value) = prefs.edit().putFloat("voice_score", value.coerceIn(0f, 1f)).apply()
 
+  var strictPhraseLock: Boolean
+    get() = prefs.getBoolean("strict_phrase_lock", false)
+    set(value) = prefs.edit().putBoolean("strict_phrase_lock", value).apply()
+
   fun verify(): Pair<Boolean, String> {
     if (enrolledPhrase.length < 3) {
-      return false to "আগে ইউজার ভয়েস এনরোল করুন।"
+      return false to "আগে মালিকের ভয়েস ফ্রেজ এনরোল করুন।"
     }
     if (currentMatchScore < threshold) {
       return false to
-        "অন্য কারও ভয়েস শনাক্ত হয়েছে (${"%.2f".format(currentMatchScore)} < $threshold)। অনুমোদিত ইউজার ছাড়া কাজ করবে না।"
+        "অন্য কারও ভয়েস শনাক্ত হয়েছে (${"%.2f".format(currentMatchScore)} < $threshold)। অনুমোদিত মালিক ছাড়া কাজ করবে না।"
     }
-    return true to "ইউজার ভয়েস যাচাই সফল।"
+    return true to "মালিকের ভয়েস যাচাই সফল।"
+  }
+
+  fun verifySpokenInput(spokenText: String): Pair<Boolean, String> {
+    val (baseOk, baseReason) = verify()
+    if (!baseOk) return false to baseReason
+    if (!strictPhraseLock) return true to baseReason
+
+    val ownerTokens =
+      enrolledPhrase
+        .lowercase(Locale.ROOT)
+        .split(Regex("[\\s,?.!।]+"))
+        .filter { it.length >= 2 }
+    if (ownerTokens.isEmpty()) return false to "মালিকের ভয়েস ফ্রেজ খালি।"
+
+    val lowerSpoken = spokenText.lowercase(Locale.ROOT)
+    val matched = ownerTokens.count { lowerSpoken.contains(it) }
+    val ratio = matched.toFloat() / ownerTokens.size.toFloat()
+    return if (ratio >= 0.5f) {
+      true to "মালিকের ভয়েস ফ্রেজ যাচাই সফল (${(ratio * 100).toInt()}%)।"
+    } else {
+      false to
+        "ভয়েস ভেরিফাই লক চালু আছে: কমান্ডের সাথে মালিকের ভয়েস ফ্রেজ ('$enrolledPhrase') মেলেনি।"
+    }
   }
 }
 
@@ -183,10 +210,27 @@ class HandsFreeWakeListener(
   private var recognizer: SpeechRecognizer? = null
   private var enabled = false
   private var awaitingCommand = false
-  private var lastWokenRoleName = "রিশা"
+  private var lastWokenRoleName = "Elena"
 
   private val wakeTokens =
-    listOf("হেই রিশা", "hey risha", "রিশা", "risha", "হেই রিহাদ", "hey rihad", "রিহাদ", "rihad")
+    listOf(
+      "hey elena",
+      "elena",
+      "হেই এলেনা",
+      "এলেনা",
+      "hey ethan",
+      "ethan",
+      "হেই ইথান",
+      "ইথান",
+      "হেই রিশা",
+      "hey risha",
+      "রিশা",
+      "risha",
+      "হেই রিহাদ",
+      "hey rihad",
+      "রিহাদ",
+      "rihad",
+    )
 
   fun setEnabled(active: Boolean) {
     enabled = active
@@ -197,7 +241,7 @@ class HandsFreeWakeListener(
       onStateText("OFF — বন্ধ আছে। চালু করতে বড় বাটনে ট্যাপ করুন।")
       return
     }
-    onStateText("ON — 'হেই রিশা' বা 'হেই রিহাদ' বলুন...")
+    onStateText("ON — 'Hey Elena' বা 'Hey Ethan' বলুন...")
     startListening()
   }
 
@@ -215,7 +259,7 @@ class HandsFreeWakeListener(
             override fun onReadyForSpeech(params: Bundle?) {
               if (!enabled) return
               onStateText(
-                if (awaitingCommand) "কমান্ড বলুন..." else "ON — 'হেই রিশা' বা 'হেই রিহাদ' বলার অপেক্ষায়..."
+                if (awaitingCommand) "কমান্ড বলুন..." else "ON — 'Hey Elena' বা 'Hey Ethan' বলার অপেক্ষায়..."
               )
             }
 
@@ -251,7 +295,16 @@ class HandsFreeWakeListener(
               if (!awaitingCommand) {
                 if (matched != null) {
                   lastWokenRoleName =
-                    if (matched.contains("রিহাদ") || matched.contains("rihad")) "রিহাদ" else "রিশা"
+                    if (
+                      matched.contains("ethan") ||
+                        matched.contains("ইথান") ||
+                        matched.contains("রিহাদ") ||
+                        matched.contains("rihad")
+                    ) {
+                      "Ethan"
+                    } else {
+                      "Elena"
+                    }
                   val rest = lower.substringAfter(matched).trim()
                   if (rest.length >= 2) {
                     onWakeCommand(spoken)
@@ -303,22 +356,29 @@ enum class CharacterRole(
   val isFemale: Boolean,
   val voiceGender: CharacterVoiceGender,
 ) {
-  RISHA("রিশা", true, CharacterVoiceGender.FEMALE),
-  RIHAD("রিহাদ", false, CharacterVoiceGender.MALE);
+  RISHA("Elena", true, CharacterVoiceGender.FEMALE),
+  RIHAD("Ethan", false, CharacterVoiceGender.MALE);
 
   companion object {
     fun detectFromText(rawText: String, fallback: CharacterRole): CharacterRole {
       val lower = rawText.lowercase(Locale.ROOT)
       return when {
-        lower.contains("রিহাদ") || lower.contains("rihad") -> RIHAD
-        lower.contains("রিশা") || lower.contains("risha") -> RISHA
+        lower.contains("ethan") ||
+          lower.contains("ইথান") ||
+          lower.contains("রিহাদ") ||
+          lower.contains("rihad") -> RIHAD
+        lower.contains("elena") ||
+          lower.contains("এলেনা") ||
+          lower.contains("রিশা") ||
+          lower.contains("risha") -> RISHA
         else -> fallback
       }
     }
 
     fun hasWakeName(rawText: String): Boolean {
       val lower = rawText.lowercase(Locale.ROOT)
-      return listOf("রিশা", "risha", "রিহাদ", "rihad").any { lower.contains(it) }
+      return listOf("elena", "এলেনা", "ethan", "ইথান", "রিশা", "risha", "রিহাদ", "rihad")
+        .any { lower.contains(it) }
     }
   }
 }

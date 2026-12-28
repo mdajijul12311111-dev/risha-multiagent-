@@ -125,7 +125,7 @@ object AiNetworkClient {
           AiProviderOption.OPENROUTER ->
             callOpenAiCompatible(
               endpoint = "https://openrouter.ai/api/v1/chat/completions",
-              model = "google/gemini-2.0-flash-001",
+              model = "openrouter/auto",
               apiKey = cleanKey,
               systemInstruction = systemInstruction,
               userMessage = userMessage,
@@ -173,41 +173,51 @@ object AiNetworkClient {
   }
 
   private fun callGemini(apiKey: String, systemInstruction: String, userMessage: String): String {
-    val url =
-      URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
-    val conn =
-      (url.openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        setRequestProperty("x-goog-api-key", apiKey)
-        connectTimeout = 15_000
-        readTimeout = 20_000
-        doOutput = true
+    val candidateModels = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen")
+    val payload =
+      JSONObject().apply {
+        put(
+          "systemInstruction",
+          JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))),
+        )
+        put(
+          "contents",
+          JSONArray()
+            .put(
+              JSONObject()
+                .put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+            ),
+        )
       }
-    try {
-      val payload =
-        JSONObject().apply {
-          put(
-            "systemInstruction",
-            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))),
-          )
-          put(
-            "contents",
-            JSONArray()
-              .put(
-                JSONObject()
-                  .put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
-              ),
-          )
+    var lastError: String? = null
+    for (modelId in candidateModels) {
+      val url =
+        URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
+      val conn =
+        (url.openConnection() as HttpURLConnection).apply {
+          requestMethod = "POST"
+          setRequestProperty("Content-Type", "application/json; charset=utf-8")
+          setRequestProperty("x-goog-api-key", apiKey)
+          connectTimeout = 15_000
+          readTimeout = 20_000
+          doOutput = true
         }
-      conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-      val code = conn.responseCode
-      val body = readResponseBody(conn)
-      if (code !in 200..299) error("Gemini HTTP $code: $body")
-      return parseGeminiReply(body)
-    } finally {
-      conn.disconnect()
+      try {
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val body = readResponseBody(conn)
+        if (code in 200..299) {
+          return parseGeminiReply(body)
+        }
+        lastError = "Gemini HTTP $code: $body"
+        if (code != 404) {
+          error(lastError)
+        }
+      } finally {
+        conn.disconnect()
+      }
     }
+    error(lastError ?: "Gemini model not found (HTTP 404)")
   }
 
   private fun callOpenAiCompatible(

@@ -21,7 +21,7 @@ class AssistantVoiceCycleManager(
   private val onSpokenCommandHandled: ((String) -> Boolean)? = null,
 ) {
   private var currentUi = AssistantTurnUi()
-  private var activeRoleName = "রিশা"
+  private var activeRoleName = "Elena"
 
   private val captureManager: RefinedVoiceCaptureManager =
     RefinedVoiceCaptureManager(
@@ -103,7 +103,7 @@ class AssistantVoiceCycleManager(
       },
     )
 
-  fun startListening(languageTag: String = "bn-BD", roleName: String = "রিশা") {
+  fun startListening(languageTag: String = "bn-BD", roleName: String = "Elena") {
     activeRoleName = roleName
     stopSpeakingOnly()
     captureManager.startTriggeredListening(languageCode = languageTag)
@@ -114,7 +114,7 @@ class AssistantVoiceCycleManager(
       val result = geminiEngine.askGeminiForVoice(userVoiceText = userPrompt, roleName = roleName)
       result
         .onSuccess { reply ->
-          val isFemale = !roleName.contains("রিহাদ") && !roleName.contains("rihad", ignoreCase = true)
+          val isFemale = !roleName.contains("Ethan") && !roleName.contains("rihad", ignoreCase = true)
           captureManager.markReadyIdle("সম্পন্ন")
           publish(currentUi.copy(isThinking = false, isSpeaking = reply.isNotBlank(), replyText = reply))
           geminiEngine.speakGeminiReply(reply, isFemaleVoice = isFemale)

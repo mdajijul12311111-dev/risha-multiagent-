@@ -10,13 +10,13 @@ enum class CharacterIdentity(
   val gender: VoiceGender,
 ) {
   RISHA(
-    banglaName = "রিশা",
-    englishName = "Risha",
+    banglaName = "Elena",
+    englishName = "Elena",
     gender = VoiceGender.FEMALE,
   ),
   RIHAD(
-    banglaName = "রিহাদ",
-    englishName = "Rihad",
+    banglaName = "Ethan",
+    englishName = "Ethan",
     gender = VoiceGender.MALE,
   );
 
@@ -28,8 +28,32 @@ enum class CharacterIdentity(
 }
 
 object RihadRishaWakeMatcher {
-  private val rishaAliases = listOf("রিশা", "রিশাকে", "risha", "hey risha", "hi risha")
-  private val rihadAliases = listOf("রিহাদ", "রিহাদকে", "rihad", "hey rihad", "hi rihad")
+  private val rishaAliases = listOf(
+    "hey elena",
+    "hi elena",
+    "elena-কে",
+    "elena",
+    "এলেনাকে",
+    "এলেনা",
+    "hey risha",
+    "hi risha",
+    "risha",
+    "রিশাকে",
+    "রিশা",
+  )
+  private val rihadAliases = listOf(
+    "hey ethan",
+    "hi ethan",
+    "ethan-কে",
+    "ethan",
+    "ইথানকে",
+    "ইথান",
+    "hey rihad",
+    "hi rihad",
+    "rihad",
+    "রিহাদকে",
+    "রিহাদ",
+  )
 
   fun detectCalledIdentity(rawText: String): CharacterIdentity? {
     val lower = rawText.trim().lowercase()

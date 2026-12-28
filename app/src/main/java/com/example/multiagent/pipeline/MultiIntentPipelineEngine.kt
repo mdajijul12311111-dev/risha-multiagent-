@@ -185,7 +185,7 @@ object MultiIntentPipelineEngine {
         PipelineTraceStep(
           PipelineStage.WAKE_TRIGGER,
           "সক্রিয়",
-          "Tap-to-Listen বা Risa/Rishad ট্রিগারে চালু (অফলাইন Porcupine আলাদা মডিউল)।",
+          "Tap-to-Listen বা Elena/Ethan ট্রিগারে চালু (অফলাইন Porcupine আলাদা মডিউল)।",
           0L,
         ),
         PipelineTraceStep(

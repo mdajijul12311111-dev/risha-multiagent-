@@ -4,11 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.example.multiagent.overlay.OverlayPermissionHelper
 import com.example.multiagent.step1.RishaAccessibilityService
 
 enum class PermissionCategory {
@@ -51,12 +51,7 @@ object FeaturePermissionController {
         true
       }
 
-    val overlayGranted =
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
-      } else {
-        true
-      }
+    val overlayGranted = OverlayPermissionHelper.canDrawOverlays(context)
 
     val batteryUnrestricted =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -145,17 +140,7 @@ object FeaturePermissionController {
   }
 
   fun openOverlaySettings(context: Context) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      runCatching {
-        context.startActivity(
-          Intent(
-              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-              Uri.parse("package:${context.packageName}"),
-            )
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-      }
-    }
+    OverlayPermissionHelper.openAppOverlaySettings(context)
   }
 
   fun openNotificationSettings(context: Context) {
