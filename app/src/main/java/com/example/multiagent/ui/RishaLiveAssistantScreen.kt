@@ -276,7 +276,11 @@ fun RishaLiveAssistantScreen(
       contentAlignment = Alignment.Center,
     ) {
       PremiumOrbView(
-        isSpeaking = isOrbSpeaking,
+        isSpeaking =
+          liveUi.phase == LiveSessionPhase.LIVE_SPEAKING ||
+            liveUi.phase == LiveSessionPhase.LIVE_THINKING,
+        isListening = isListening,
+        isThreatDetected = liveUi.phase == LiveSessionPhase.LIVE_STOPPED,
         isEthanProfile = isEthanProfile,
         modifier = Modifier.size(164.dp),
       )

@@ -429,7 +429,10 @@ fun RishaOrbLayout(
             .testTag("orb_listen_button"),
       ) {
         PremiumOrbView(
-          isSpeaking = isSpinning && avatarState != AvatarState.STOPPED,
+          isSpeaking =
+            avatarState == AvatarState.SPEAKING || avatarState == AvatarState.EXECUTING,
+          isListening = avatarState == AvatarState.LISTENING,
+          isThreatDetected = avatarState == AvatarState.STOPPED,
           isEthanProfile = isEthanProfile,
           modifier = Modifier.size(184.dp),
         )

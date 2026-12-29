@@ -1,0 +1,120 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserSettings(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.persona is string && (data.persona == 'FEMALE' || data.persona == 'MALE') &&
+             data.voiceSpeed is number && data.voiceSpeed >= 0.9 && data.voiceSpeed <= 1.2 &&
+             data.ambienceMode is string && data.ambienceMode.size() >= 1 && data.ambienceMode.size() <= 32 &&
+             data.assistantMode is string && data.assistantMode.size() >= 1 && data.assistantMode.size() <= 32 &&
+             data.ttsProxyUrl is string && data.ttsProxyUrl.size() <= 500 &&
+             (data.ttsProxyUrl.size() == 0 || data.ttsProxyUrl.matches('^https://.+')) &&
+             data.commandTimeoutSec is int && data.commandTimeoutSec >= 3 && data.commandTimeoutSec <= 30 &&
+             data.hangoutTimeoutSec is int && data.hangoutTimeoutSec >= 30 && data.hangoutTimeoutSec <= 600 &&
+             data.liveCallTimeoutSec is int && data.liveCallTimeoutSec >= 60 && data.liveCallTimeoutSec <= 1800 &&
+             data.mediumTrustThreshold is number && data.mediumTrustThreshold >= 0.50 && data.mediumTrustThreshold <= 0.90 &&
+             data.highTrustThreshold is number && data.highTrustThreshold >= 0.70 && data.highTrustThreshold <= 0.98 &&
+             (data.highTrustThreshold - data.mediumTrustThreshold) >= 0.049 &&
+             data.darkTheme is bool &&
+             data.languageTag is string && data.languageTag.size() >= 2 && data.languageTag.size() <= 16 &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+             (!('birthday' in data) || (data.birthday is string && data.birthday.size() <= 40)) &&
+             (!('favoriteFood' in data) || (data.favoriteFood is string && data.favoriteFood.size() <= 80)) &&
+             (!('memoryNote' in data) || (data.memoryNote is string && data.memoryNote.size() <= 400)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserNote(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId) && settingId == 'preferences';
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       settingId == 'preferences' &&
+                       incoming().keys().hasAll([
+                         'userId', 'persona', 'voiceSpeed', 'ambienceMode', 'assistantMode',
+                         'ttsProxyUrl', 'commandTimeoutSec', 'hangoutTimeoutSec', 'liveCallTimeoutSec',
+                         'mediumTrustThreshold', 'highTrustThreshold', 'darkTheme', 'languageTag',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'persona', 'voiceSpeed', 'ambienceMode', 'assistantMode',
+                         'ttsProxyUrl', 'commandTimeoutSec', 'hangoutTimeoutSec', 'liveCallTimeoutSec',
+                         'mediumTrustThreshold', 'highTrustThreshold', 'darkTheme', 'languageTag',
+                         'displayName', 'birthday', 'favoriteFood', 'memoryNote',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserSettings(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       settingId == 'preferences' &&
+                       isValidUserSettings(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'persona', 'voiceSpeed', 'ambienceMode', 'assistantMode',
+                         'ttsProxyUrl', 'commandTimeoutSec', 'hangoutTimeoutSec', 'liveCallTimeoutSec',
+                         'mediumTrustThreshold', 'highTrustThreshold', 'darkTheme', 'languageTag',
+                         'displayName', 'birthday', 'favoriteFood', 'memoryNote',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(settingId) && settingId == 'preferences';
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isOwner(userId) && isValidId(noteId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(noteId) &&
+                       incoming().keys().hasAll(['userId', 'content', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'content', 'createdAt', 'updatedAt']) &&
+                       isValidUserNote(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(noteId) &&
+                       isValidUserNote(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(noteId);
+    }
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user synced MultiAgent assistant persona, voice, proxy, timeout, threshold, and memory preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "persona": {
+          "type": "string",
+          "enum": ["FEMALE", "MALE"],
+          "description": "Active voice persona profile (FEMALE = Elena, MALE = Ethan)."
+        },
+        "voiceSpeed": {
+          "type": "number",
+          "description": "Speech rate multiplier bounded between 0.9 and 1.2."
+        },
+        "ambienceMode": {
+          "type": "string",
+          "description": "Background ambience mode key."
+        },
+        "assistantMode": {
+          "type": "string",
+          "description": "Assistant mode key."
+        },
+        "ttsProxyUrl": {
+          "type": "string",
+          "description": "Optional HTTPS proxy URL for neural Bangla TTS (empty string when disabled)."
+        },
+        "commandTimeoutSec": {
+          "type": "integer",
+          "description": "Command mode talk timeout in seconds (3-30)."
+        },
+        "hangoutTimeoutSec": {
+          "type": "integer",
+          "description": "Hangout chat mode talk timeout in seconds (30-600)."
+        },
+        "liveCallTimeoutSec": {
+          "type": "integer",
+          "description": "Live call mode talk timeout in seconds (60-1800)."
+        },
+        "mediumTrustThreshold": {
+          "type": "number",
+          "description": "Medium-risk voice verification confidence threshold (0.50-0.90)."
+        },
+        "highTrustThreshold": {
+          "type": "number",
+          "description": "High-risk voice verification confidence threshold (0.70-0.98, at least 0.05 above medium)."
+        },
+        "darkTheme": {
+          "type": "boolean",
+          "description": "Preferred dark theme toggle."
+        },
+        "languageTag": {
+          "type": "string",
+          "description": "Preferred BCP-47 language tag (e.g. bn-BD)."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional user preferred display name for assistant memory."
+        },
+        "birthday": {
+          "type": "string",
+          "description": "Optional user birthday note for assistant memory."
+        },
+        "favoriteFood": {
+          "type": "string",
+          "description": "Optional favorite food note for assistant memory."
+        },
+        "memoryNote": {
+          "type": "string",
+          "description": "Optional extra personal context note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "persona",
+        "voiceSpeed",
+        "ambienceMode",
+        "assistantMode",
+        "ttsProxyUrl",
+        "commandTimeoutSec",
+        "hangoutTimeoutSec",
+        "liveCallTimeoutSec",
+        "mediumTrustThreshold",
+        "highTrustThreshold",
+        "darkTheme",
+        "languageTag",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserNote": {
+      "title": "UserNote",
+      "description": "User-authored personal note synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "content": {
+          "type": "string",
+          "description": "Note text content (1-1000 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "content", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user assistant configuration document stored at settingId = 'preferences'."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/UserNote" },
+      "description": "Per-user synced notes subcollection."
+    }
+  }
+}

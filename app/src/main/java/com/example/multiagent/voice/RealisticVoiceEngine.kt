@@ -30,10 +30,20 @@ internal object RealisticVoiceProtocol {
 
   fun isValidHttpsEndpoint(endpoint: String): Boolean {
     val trimmed = endpoint.trim()
-    if (trimmed.isEmpty()) return false
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
     return runCatching {
       val uri = URI(trimmed)
-      uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+      val host = uri.host.orEmpty()
+      val validHost =
+        host.isNotBlank() &&
+          (host.equals("localhost", ignoreCase = true) || host.contains('.')) &&
+          !host.startsWith('.') &&
+          !host.endsWith('.')
+      val validPort = uri.port == -1 || uri.port in 1..65_535
+      uri.scheme.equals("https", ignoreCase = true) &&
+        uri.userInfo == null &&
+        validHost &&
+        validPort
     }.getOrDefault(false)
   }
 

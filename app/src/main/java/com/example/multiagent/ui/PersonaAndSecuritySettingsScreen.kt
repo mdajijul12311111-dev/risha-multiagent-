@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import com.example.multiagent.settings.AppPreferences
 import com.example.multiagent.step2.VoiceProfile
 import com.example.multiagent.voice.AmbienceMode
-import com.example.multiagent.voice.RealisticVoiceProtocol
 import com.example.multiagent.voice.SecurityThresholds
 import com.example.multiagent.voice.TalkMode
 import com.example.multiagent.voice.TalkSessionPolicy
@@ -102,6 +101,21 @@ fun PersonaAndSecuritySettingsScreen(
   var mediumTrust by remember(initialNorm) { mutableFloatStateOf(initialNorm.mediumTrust) }
   var highTrust by remember(initialNorm) { mutableFloatStateOf(initialNorm.highTrust) }
   var savedBanner by remember { mutableStateOf<String?>(null) }
+
+  val draftState =
+    PersonaSecuritySettingsState(
+      voiceProfile = voiceProfile,
+      voiceSpeed = voiceSpeed,
+      ambienceMode = ambienceMode,
+      ttsProxyUrl = proxyDraft.trim(),
+      commandTimeoutSec = commandTimeoutSec,
+      hangoutTimeoutSec = hangoutTimeoutSec,
+      liveCallTimeoutSec = liveCallTimeoutSec,
+      mediumTrustThreshold = mediumTrust,
+      highTrustThreshold = highTrust,
+    )
+  val validation = remember(draftState) { PersonaSettingsValidator.validate(draftState) }
+  val activeProxyError = proxyError ?: validation.proxyUrlError
 
   val isEthanProfile = voiceProfile == VoiceProfile.MALE
   val cmdTiming = TalkSessionPolicy.timingWithOverride(TalkMode.COMMAND_ONLY, commandTimeoutSec)
@@ -250,22 +264,23 @@ fun PersonaAndSecuritySettingsScreen(
           value = proxyDraft,
           onValueChange = {
             proxyDraft = it
-            proxyError = null
+            proxyError = PersonaSettingsValidator.validateProxyUrl(it)
             savedBanner = null
           },
           label = { Text("https://your-tts-proxy.example/speak") },
           singleLine = true,
-          isError = proxyError != null,
+          isError = activeProxyError != null,
           modifier = Modifier.fillMaxWidth().testTag("cfg_proxy_url_input"),
         )
         Text(
           text =
-            proxyError
+            activeProxyError
               ?: "ফাঁকা রাখলে বা প্রক্সি সাড়া না দিলে স্বয়ংক্রিয়ভাবে লোকাল বাংলা TTS চলবে। শুধু https:// অনুমোদিত।",
           style = MaterialTheme.typography.bodySmall,
           color =
-            if (proxyError != null) MaterialTheme.colorScheme.error
+            if (activeProxyError != null) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("cfg_proxy_validation_text"),
         )
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -332,6 +347,15 @@ fun PersonaAndSecuritySettingsScreen(
           modifier = Modifier.fillMaxWidth().testTag("cfg_timeout_live_slider"),
         )
 
+        validation.timeoutError?.let { err ->
+          Text(
+            text = err,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("cfg_timeout_validation_text"),
+          )
+        }
+
         OutlinedButton(
           onClick = {
             commandTimeoutSec = AppPreferences.DEFAULT_COMMAND_TIMEOUT_SEC
@@ -392,6 +416,15 @@ fun PersonaAndSecuritySettingsScreen(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        validation.thresholdError?.let { err ->
+          Text(
+            text = err,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("cfg_threshold_validation_text"),
+          )
+        }
+
         OutlinedButton(
           onClick = {
             mediumTrust = AppPreferences.DEFAULT_MEDIUM_TRUST
@@ -413,34 +446,85 @@ fun PersonaAndSecuritySettingsScreen(
         )
       }
 
-      Button(
-        onClick = {
-          val trimmedProxy = proxyDraft.trim()
-          if (trimmedProxy.isNotEmpty() && !RealisticVoiceProtocol.isValidHttpsEndpoint(trimmedProxy)) {
-            proxyError = "শুধু বৈধ https:// প্রক্সি URL দিন (HTTP অনুমোদিত নয়)।"
-            savedBanner = null
-            return@Button
-          }
-          val normalizedThresholds = SecurityThresholds.normalize(mediumTrust, highTrust)
-          onSave(
-            PersonaSecuritySettingsState(
-              voiceProfile = voiceProfile,
-              voiceSpeed = voiceSpeed.coerceIn(0.9f, 1.2f),
-              ambienceMode = ambienceMode,
-              ttsProxyUrl = trimmedProxy,
-              commandTimeoutSec = commandTimeoutSec.coerceIn(3, 30),
-              hangoutTimeoutSec = hangoutTimeoutSec.coerceIn(30, 600),
-              liveCallTimeoutSec = liveCallTimeoutSec.coerceIn(60, 1_800),
-              mediumTrustThreshold = normalizedThresholds.mediumTrust,
-              highTrustThreshold = normalizedThresholds.highTrust,
-            )
-          )
-          proxyError = null
-          savedBanner = "সব সেটিংস সংরক্ষিত ও সক্রিয় করা হয়েছে।"
-        },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("cfg_save_all_button"),
+      if (!validation.isValid) {
+        Text(
+          text =
+            validation.proxyUrlError
+              ?: validation.timeoutError
+              ?: validation.thresholdError
+              ?: "সেটিংস সংরক্ষণের আগে ইনপুটগুলো ঠিক করুন।",
+          style = MaterialTheme.typography.bodySmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.testTag("cfg_form_validation_banner"),
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Text("সব সেটিংস সংরক্ষণ করুন", fontWeight = FontWeight.Bold)
+        OutlinedButton(
+          onClick = {
+            val defaults = PersonaSettingsValidator.defaults()
+            voiceProfile = defaults.voiceProfile
+            voiceSpeed = defaults.voiceSpeed
+            ambienceMode = defaults.ambienceMode
+            proxyDraft = defaults.ttsProxyUrl
+            proxyError = null
+            commandTimeoutSec = defaults.commandTimeoutSec
+            hangoutTimeoutSec = defaults.hangoutTimeoutSec
+            liveCallTimeoutSec = defaults.liveCallTimeoutSec
+            mediumTrust = defaults.mediumTrustThreshold
+            highTrust = defaults.highTrustThreshold
+            savedBanner = "সব মান ডিফল্টে রিসেট হয়েছে। সংরক্ষণ করতে Save চাপুন।"
+          },
+          modifier =
+            Modifier.weight(1f).heightIn(min = 52.dp).testTag("cfg_reset_all_defaults_button"),
+        ) {
+          Text("ডিফল্ট রিসেট", fontWeight = FontWeight.SemiBold)
+        }
+
+        Button(
+          onClick = {
+            val check = PersonaSettingsValidator.validate(draftState)
+            if (!check.isValid) {
+              proxyError = check.proxyUrlError
+              savedBanner = null
+              return@Button
+            }
+            val normalizedThresholds = SecurityThresholds.normalize(mediumTrust, highTrust)
+            val safeState =
+              draftState.copy(
+                voiceSpeed = voiceSpeed.coerceIn(0.9f, 1.2f),
+                ttsProxyUrl = proxyDraft.trim(),
+                commandTimeoutSec =
+                  commandTimeoutSec.coerceIn(
+                    PersonaSettingsValidator.MIN_COMMAND_TIMEOUT_SEC,
+                    PersonaSettingsValidator.MAX_COMMAND_TIMEOUT_SEC,
+                  ),
+                hangoutTimeoutSec =
+                  hangoutTimeoutSec.coerceIn(
+                    PersonaSettingsValidator.MIN_HANGOUT_TIMEOUT_SEC,
+                    PersonaSettingsValidator.MAX_HANGOUT_TIMEOUT_SEC,
+                  ),
+                liveCallTimeoutSec =
+                  liveCallTimeoutSec.coerceIn(
+                    PersonaSettingsValidator.MIN_LIVE_TIMEOUT_SEC,
+                    PersonaSettingsValidator.MAX_LIVE_TIMEOUT_SEC,
+                  ),
+                mediumTrustThreshold = normalizedThresholds.mediumTrust,
+                highTrustThreshold = normalizedThresholds.highTrust,
+              )
+            onSave(safeState)
+            proxyError = null
+            savedBanner = "সব সেটিংস সংরক্ষিত ও সক্রিয় করা হয়েছে।"
+          },
+          enabled = validation.isValid,
+          modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("cfg_save_all_button"),
+        ) {
+          Text("সংরক্ষণ করুন", fontWeight = FontWeight.Bold)
+        }
       }
     }
   }

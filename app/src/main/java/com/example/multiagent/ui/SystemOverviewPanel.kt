@@ -95,7 +95,9 @@ fun SystemOverviewPanel(
         contentAlignment = Alignment.Center,
       ) {
         PremiumOrbView(
-          isSpeaking = isListeningState && !overview.killSwitchActive,
+          isSpeaking = false,
+          isListening = isListeningState && !overview.killSwitchActive,
+          isThreatDetected = overview.killSwitchActive,
           isEthanProfile = isEthanProfile,
           modifier = Modifier.size(196.dp),
         )

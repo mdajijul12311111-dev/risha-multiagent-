@@ -167,6 +167,9 @@ import com.example.multiagent.today.TodayRishaSpecCard
 import com.example.multiagent.ui.RishaLiveAssistantLogic
 import com.example.multiagent.ui.RishaLiveAssistantScreen
 import com.example.multiagent.ui.RishaOrbLayout
+import com.example.multiagent.firebase.CloudAccountCard
+import com.example.multiagent.firebase.CloudSyncViewModel
+import com.example.multiagent.firebase.CloudUiState
 import com.example.multiagent.ui.PersonaAndSecuritySettingsScreen
 import com.example.multiagent.ui.PersonaSecuritySettingsState
 import com.example.multiagent.ui.RishaRealCapabilitiesCard
@@ -224,12 +227,35 @@ enum class AppTab(val title: String, val icon: ImageVector, val testTag: String)
 fun RishaMasterApp(
   isDarkTheme: Boolean = true,
   onToggleDarkTheme: (Boolean) -> Unit = {},
+  cloudSyncViewModel: CloudSyncViewModel? = null,
+  currentUserEmail: String = "",
+  currentUserDisplayName: String = "",
+  onSignOut: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val appPrefs = remember { AppPreferences(context) }
   var selectedLanguageTag by remember { mutableStateOf(appPrefs.getLanguageTag()) }
   var savedNotes by remember { mutableStateOf(appPrefs.getSavedNotes()) }
+  val cloudSyncMessage =
+    cloudSyncViewModel?.syncMessage?.collectAsStateWithLifecycle()?.value
+      ?: "Cloud Sync চালু নেই"
+  val isCloudSyncing =
+    cloudSyncViewModel?.isSyncing?.collectAsStateWithLifecycle()?.value ?: false
+  val cloudNotesState =
+    cloudSyncViewModel?.notesState?.collectAsStateWithLifecycle()?.value
+  LaunchedEffect(cloudNotesState) {
+    if (cloudNotesState is CloudUiState.Success) {
+      val remoteContents = cloudNotesState.data.map { it.content.trim() }.filter { it.isNotEmpty() }
+      if (remoteContents.isNotEmpty()) {
+        val merged = (remoteContents + savedNotes).distinct().takeLast(30)
+        if (merged != savedNotes) {
+          savedNotes = merged
+          appPrefs.saveNotes(merged)
+        }
+      }
+    }
+  }
   val keyRepo = remember { SecureKeyRepository(context) }
   val actionGuard = remember { MasterActionGuard() }
   val loopAndKillGuard = remember { LoopAndKillGuard() }
@@ -2178,11 +2204,13 @@ fun RishaMasterApp(
                   val updated = (savedNotes + note).takeLast(30)
                   savedNotes = updated
                   appPrefs.saveNotes(updated)
+                  cloudSyncViewModel?.addNote(note)
                 },
                 onDeleteNote = { note ->
                   val updated = savedNotes.filterNot { it == note }
                   savedNotes = updated
                   appPrefs.saveNotes(updated)
+                  cloudSyncViewModel?.deleteNoteByContent(note)
                 },
                 onPhotoPicked = { label ->
                   val msg = "ছবি যুক্ত হয়েছে ($label)।"
@@ -2728,6 +2756,7 @@ fun RishaMasterApp(
                     medium = updated.mediumTrustThreshold,
                     high = updated.highTrustThreshold,
                   )
+                  cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, isDarkTheme)
                   pushLog("SETTINGS", "সিস্টেম", "Persona, Proxy, Timeout ও Security থ্রেশহোল্ড সংরক্ষিত হয়েছে।")
                 },
                 onPreviewVoice = { profile, speed ->
@@ -2745,6 +2774,15 @@ fun RishaMasterApp(
             } else {
               SettingsTabContent(
                 onOpenPersonaSecuritySettings = { showPersonaSecuritySettings = true },
+                showCloudAccountCard = cloudSyncViewModel != null,
+                cloudUserEmail = currentUserEmail,
+                cloudUserDisplayName = currentUserDisplayName,
+                cloudSyncMessage = cloudSyncMessage,
+                isCloudSyncing = isCloudSyncing,
+                onCloudSyncNow = {
+                  cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, isDarkTheme)
+                },
+                onSignOut = onSignOut,
                 activeProvider = activeProvider,
                 apiKeys = apiKeys,
                 isDarkTheme = isDarkTheme,
@@ -3399,6 +3437,13 @@ private fun DashboardTabContent(
 @Composable
 private fun SettingsTabContent(
   onOpenPersonaSecuritySettings: () -> Unit = {},
+  showCloudAccountCard: Boolean = false,
+  cloudUserEmail: String = "",
+  cloudUserDisplayName: String = "",
+  cloudSyncMessage: String = "",
+  isCloudSyncing: Boolean = false,
+  onCloudSyncNow: () -> Unit = {},
+  onSignOut: () -> Unit = {},
   activeProvider: AiProviderOption,
   apiKeys: Map<AiProviderOption, String>,
   isDarkTheme: Boolean,
@@ -3447,6 +3492,17 @@ private fun SettingsTabContent(
       ) {
         Text(if (revealKeys) "কী লুকান" else "কী দেখুন")
       }
+    }
+
+    if (showCloudAccountCard) {
+      CloudAccountCard(
+        userEmail = cloudUserEmail,
+        userDisplayName = cloudUserDisplayName,
+        syncMessage = cloudSyncMessage,
+        isSyncing = isCloudSyncing,
+        onSyncNow = onCloudSyncNow,
+        onSignOut = onSignOut,
+      )
     }
 
     Button(
