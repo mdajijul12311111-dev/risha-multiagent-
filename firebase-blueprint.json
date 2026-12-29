@@ -50,6 +50,11 @@
           "type": "number",
           "description": "High-risk voice verification confidence threshold (0.70-0.98, at least 0.05 above medium)."
         },
+        "voiceLockTtlMinutes": {
+          "type": "integer",
+          "enum": [0, 5, 15, 30],
+          "description": "Optional Voice Lock session re-lock timeout in minutes (0 = every action, 5, 15, or 30)."
+        },
         "darkTheme": {
           "type": "boolean",
           "description": "Preferred dark theme toggle."
@@ -128,6 +133,161 @@
         }
       },
       "required": ["userId", "content", "createdAt", "updatedAt"]
+    },
+    "VoiceEnrollment": {
+      "title": "VoiceEnrollment",
+      "description": "Salted SHA-256 voice biometric enrollment hashes linked to the authenticated Firebase user and persona session.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "persona": {
+          "type": "string",
+          "enum": ["FEMALE", "MALE", "BOTH"],
+          "description": "Persona linked to this biometric session binding."
+        },
+        "saltHex": {
+          "type": "string",
+          "description": "Random lowercase hex salt (16-64 chars)."
+        },
+        "sampleHashes": {
+          "type": "array",
+          "description": "Bounded list (<=10) of salted SHA-256 voiceprint hashes."
+        },
+        "sampleCount": {
+          "type": "integer",
+          "description": "Number of enrolled voice samples (0-10)."
+        },
+        "linkedToSession": {
+          "type": "boolean",
+          "description": "Whether enrolled samples are actively bound to persona session security."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "persona",
+        "saltHex",
+        "sampleHashes",
+        "sampleCount",
+        "linkedToSession",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VoiceVerificationState": {
+      "title": "VoiceVerificationState",
+      "description": "AES-256-GCM encrypted envelope storing per-user voice enrollment verification state (verified flag, persona, failure count, lockout timestamp, and session nonce).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Envelope schema version (currently 1)."
+        },
+        "keyId": {
+          "type": "string",
+          "description": "Android Keystore key identifier used for encryption (e.g. ak_v1_<hash>)."
+        },
+        "algorithm": {
+          "type": "string",
+          "enum": ["AES-256-GCM"],
+          "description": "AEAD cipher algorithm."
+        },
+        "ivBase64": {
+          "type": "string",
+          "description": "Base64-encoded 12-byte random GCM IV."
+        },
+        "ciphertextBase64": {
+          "type": "string",
+          "description": "Base64-encoded AES-256-GCM ciphertext plus 128-bit authentication tag."
+        },
+        "aadDigestHex": {
+          "type": "string",
+          "description": "Lowercase SHA-256 hex digest of bound AAD (userId|primary|schemaVersion|keyId)."
+        },
+        "payloadState": {
+          "type": "string",
+          "enum": ["ACTIVE", "LOCKED", "REVOKED"],
+          "description": "Coarse non-sensitive verification state label."
+        },
+        "syncRevision": {
+          "type": "integer",
+          "description": "Monotonically increasing integer revision incremented on every update to prevent rollback."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "schemaVersion",
+        "keyId",
+        "algorithm",
+        "ivBase64",
+        "ciphertextBase64",
+        "aadDigestHex",
+        "payloadState",
+        "syncRevision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditEvent": {
+      "title": "AuditEvent",
+      "description": "Immutable per-user audit record for high-risk commands and security gate decisions (Kill Switch, Voice Lock, Blocked, Confirmation, Allowed).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["HIGH_RISK", "MEDIUM_RISK"],
+          "description": "Classified risk level of the command or gate event."
+        },
+        "gateStatus": {
+          "type": "string",
+          "enum": ["KILL_SWITCH", "LOCKED_VOICE_GATE", "BLOCKED", "AWAITING_CONFIRM", "ALLOWED"],
+          "description": "Security gate outcome."
+        },
+        "category": {
+          "type": "string",
+          "description": "Optional short command category (e.g. Call, SMS / Msg, Voice Lock, Kill Switch)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Human-readable audit event summary (1-500 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "riskLevel", "gateStatus", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -138,6 +298,18 @@
     "/users/{userId}/notes/{noteId}": {
       "schema": { "$ref": "#/entities/UserNote" },
       "description": "Per-user synced notes subcollection."
+    },
+    "/users/{userId}/voice_enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/VoiceEnrollment" },
+      "description": "Per-user salted SHA-256 voice biometric binding stored at enrollmentId = 'primary'."
+    },
+    "/users/{userId}/voice_verification_state/{stateId}": {
+      "schema": { "$ref": "#/entities/VoiceVerificationState" },
+      "description": "Per-user AES-256-GCM encrypted voice enrollment verification state stored at stateId = 'primary'."
+    },
+    "/users/{userId}/audit_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditEvent" },
+      "description": "Append-only per-user high-risk and security-gate audit log subcollection."
     }
   }
 }

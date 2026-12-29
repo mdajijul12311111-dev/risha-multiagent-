@@ -109,13 +109,12 @@ fun RishaLiveAssistantScreen(
   onToggleLiveCall: () -> Unit = {},
   hasPendingConfirmation: Boolean = false,
   onConfirmClick: () -> Unit = {},
+  securityGateBadgeText: String? = null,
+  isSecurityGateAlert: Boolean = false,
+  cloudAuditCount: Int = 0,
 ) {
   val isListening = liveUi.phase == LiveSessionPhase.LIVE_LISTENING
   val isEthanProfile = moodConfig.voiceProfile == VoiceProfile.MALE
-  val isOrbSpeaking =
-    liveUi.phase == LiveSessionPhase.LIVE_LISTENING ||
-      liveUi.phase == LiveSessionPhase.LIVE_SPEAKING ||
-      liveUi.phase == LiveSessionPhase.LIVE_THINKING
 
   Column(
     modifier = modifier.fillMaxSize().padding(16.dp),
@@ -327,46 +326,14 @@ fun RishaLiveAssistantScreen(
       }
     }
 
-    // সাম্প্রতিক লগ
-    Surface(
-      color = MaterialTheme.colorScheme.surfaceVariant,
-      shape = MaterialTheme.shapes.medium,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    // লাইভ অডিট কনসোল (উচ্চ ঝুঁকির কমান্ড ও সিকিউরিটি গেট ভিজ্যুয়াল ইন্ডিকেটর)
+    LiveAuditConsoleCard(
+      logs = logs,
+      securityGateBadgeText = securityGateBadgeText,
+      isSecurityGateAlert = isSecurityGateAlert,
+      cloudAuditCount = cloudAuditCount,
       modifier = Modifier.fillMaxWidth().weight(1f),
-    ) {
-      if (logs.isEmpty()) {
-        Column(
-          modifier = Modifier.fillMaxSize().padding(20.dp),
-          verticalArrangement = Arrangement.Center,
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Icon(
-            imageVector = Icons.Filled.GraphicEq,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-          )
-          Spacer(modifier = Modifier.height(8.dp))
-          Text(
-            text = "এখনও কোনো লাইভ লগ নেই। Listen চেপে কথা শুরু করুন।",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      } else {
-        LazyColumn(
-          modifier = Modifier.fillMaxSize().padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          items(logs.reversed()) { line ->
-            Text(
-              text = "• $line",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-        }
-      }
-    }
+    )
 
     AssistantControlBar(
       isListening = isListening,

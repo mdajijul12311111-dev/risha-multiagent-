@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -80,6 +81,8 @@ fun PersonaAndSecuritySettingsScreen(
   onPreviewVoice: (VoiceProfile, Float) -> Unit,
   modifier: Modifier = Modifier,
   onBack: (() -> Unit)? = null,
+  onApplyThresholdsLive: ((mediumTrust: Float, highTrust: Float) -> Unit)? = null,
+  biometricEnrollmentContent: (@Composable () -> Unit)? = null,
 ) {
   if (onBack != null) {
     BackHandler(onBack = onBack)
@@ -101,6 +104,7 @@ fun PersonaAndSecuritySettingsScreen(
   var mediumTrust by remember(initialNorm) { mutableFloatStateOf(initialNorm.mediumTrust) }
   var highTrust by remember(initialNorm) { mutableFloatStateOf(initialNorm.highTrust) }
   var savedBanner by remember { mutableStateOf<String?>(null) }
+  var showThresholdTunerDialog by remember { mutableStateOf(false) }
 
   val draftState =
     PersonaSecuritySettingsState(
@@ -425,6 +429,18 @@ fun PersonaAndSecuritySettingsScreen(
           )
         }
 
+        Button(
+          onClick = { showThresholdTunerDialog = true },
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("open_threshold_tuner_dialog_button"),
+        ) {
+          Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("সূক্ষ্ম থ্রেশহোল্ড টিউনার (রিয়েল-টাইম)")
+        }
+
         OutlinedButton(
           onClick = {
             mediumTrust = AppPreferences.DEFAULT_MEDIUM_TRUST
@@ -436,6 +452,8 @@ fun PersonaAndSecuritySettingsScreen(
           Text("ডিফল্ট থ্রেশহোল্ড ফিরিয়ে আনুন")
         }
       }
+
+      biometricEnrollmentContent?.invoke()
 
       savedBanner?.let { msg ->
         Text(
@@ -527,6 +545,22 @@ fun PersonaAndSecuritySettingsScreen(
         }
       }
     }
+  }
+
+  if (showThresholdTunerDialog) {
+    ThresholdBoundaryDialog(
+      initialMediumTrust = mediumTrust,
+      initialHighTrust = highTrust,
+      onDismiss = { showThresholdTunerDialog = false },
+      onApply = { newMedium, newHigh ->
+        mediumTrust = newMedium
+        highTrust = newHigh
+        showThresholdTunerDialog = false
+        onApplyThresholdsLive?.invoke(newMedium, newHigh)
+        savedBanner =
+          "থ্রেশহোল্ড আপডেট হয়েছে: ${(newMedium * 100).roundToInt()}% / ${(newHigh * 100).roundToInt()}%।"
+      },
+    )
   }
 }
 

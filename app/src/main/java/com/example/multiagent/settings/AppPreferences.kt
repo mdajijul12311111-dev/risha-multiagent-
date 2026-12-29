@@ -145,6 +145,16 @@ class AppPreferences(context: Context) {
     prefs?.edit()?.putFloat(KEY_MEDIUM_TRUST_THRESHOLD, value.coerceIn(0.50f, 0.90f))?.apply()
   }
 
+  fun getVoiceLockTtlMinutes(): Int {
+    val raw = prefs?.getInt(KEY_VOICE_LOCK_TTL_MIN, DEFAULT_VOICE_LOCK_TTL_MIN) ?: DEFAULT_VOICE_LOCK_TTL_MIN
+    return if (raw in ALLOWED_VOICE_LOCK_TTL_MINUTES) raw else DEFAULT_VOICE_LOCK_TTL_MIN
+  }
+
+  fun setVoiceLockTtlMinutes(minutes: Int) {
+    val safe = if (minutes in ALLOWED_VOICE_LOCK_TTL_MINUTES) minutes else DEFAULT_VOICE_LOCK_TTL_MIN
+    prefs?.edit()?.putInt(KEY_VOICE_LOCK_TTL_MIN, safe)?.apply()
+  }
+
   companion object {
     private const val PREFS_NAME = "risha_ui_preferences"
     private const val KEY_DARK_THEME = "dark_theme"
@@ -164,11 +174,14 @@ class AppPreferences(context: Context) {
     private const val KEY_TIMEOUT_LIVE_SEC = "timeout_live_sec"
     private const val KEY_HIGH_TRUST_THRESHOLD = "high_trust_threshold"
     private const val KEY_MEDIUM_TRUST_THRESHOLD = "medium_trust_threshold"
+    private const val KEY_VOICE_LOCK_TTL_MIN = "voice_lock_ttl_min"
     const val DEFAULT_COMMAND_TIMEOUT_SEC = 6
     const val DEFAULT_HANGOUT_TIMEOUT_SEC = 180
     const val DEFAULT_LIVE_TIMEOUT_SEC = 600
     const val DEFAULT_HIGH_TRUST = 0.85f
     const val DEFAULT_MEDIUM_TRUST = 0.68f
+    const val DEFAULT_VOICE_LOCK_TTL_MIN = 15
+    val ALLOWED_VOICE_LOCK_TTL_MINUTES = setOf(0, 5, 15, 30)
     private const val NOTE_DELIMITER = "\u001F"
   }
 }

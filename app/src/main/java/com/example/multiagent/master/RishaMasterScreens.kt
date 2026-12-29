@@ -170,7 +170,20 @@ import com.example.multiagent.ui.RishaOrbLayout
 import com.example.multiagent.firebase.CloudAccountCard
 import com.example.multiagent.firebase.CloudSyncViewModel
 import com.example.multiagent.firebase.CloudUiState
+import com.example.multiagent.firebase.VerificationSyncStatus
+import com.example.multiagent.firebase.VoiceBiometricEnrollmentCard
+import com.example.multiagent.firebase.VoiceLockVerificationDialog
+import com.example.multiagent.voice.ProtectedAction
+import com.example.multiagent.voice.VoiceActionLockGate
+import com.example.multiagent.voice.VoiceLockDecision
+import com.example.multiagent.firebase.CloudSettingsRestoredBanner
+import com.example.multiagent.firebase.CloudSettingsSyncHelper
+import com.example.multiagent.firebase.SettingsRestoreResult
+import com.example.multiagent.firebase.SettingsSnapshot
+import com.example.multiagent.ui.CollapsibleSpecsSection
+import com.example.multiagent.ui.PaginatedNotesCard
 import com.example.multiagent.ui.PersonaAndSecuritySettingsScreen
+import com.example.multiagent.ui.VoiceLockTimeoutPickerCard
 import com.example.multiagent.ui.PersonaSecuritySettingsState
 import com.example.multiagent.ui.RishaRealCapabilitiesCard
 import com.example.multiagent.ui.ScreenModeBadge
@@ -244,6 +257,34 @@ fun RishaMasterApp(
     cloudSyncViewModel?.isSyncing?.collectAsStateWithLifecycle()?.value ?: false
   val cloudNotesState =
     cloudSyncViewModel?.notesState?.collectAsStateWithLifecycle()?.value
+  val cloudSettingsState =
+    cloudSyncViewModel?.settingsState?.collectAsStateWithLifecycle()?.value
+  var hasAutoRestoredSettings by remember(cloudSyncViewModel?.currentUserId) {
+    mutableStateOf(false)
+  }
+  var pendingRestoreBanner by remember(cloudSyncViewModel?.currentUserId) {
+    mutableStateOf<SettingsRestoreResult?>(null)
+  }
+  val olderCloudNotes =
+    cloudSyncViewModel?.olderNotes?.collectAsStateWithLifecycle()?.value.orEmpty()
+  val isLoadingOlderNotes =
+    cloudSyncViewModel?.isLoadingOlderNotes?.collectAsStateWithLifecycle()?.value ?: false
+  val hasMoreCloudNotes =
+    cloudSyncViewModel?.hasMoreNotes?.collectAsStateWithLifecycle()?.value ?: false
+  val cloudAuditEventsState =
+    cloudSyncViewModel?.auditEventsState?.collectAsStateWithLifecycle()?.value
+  val voiceEnrollmentState =
+    cloudSyncViewModel?.voiceEnrollmentState?.collectAsStateWithLifecycle()?.value
+      ?: CloudUiState.Loading
+  val biometricStatusMessage =
+    cloudSyncViewModel?.biometricStatus?.collectAsStateWithLifecycle()?.value
+  val verificationSyncStatus =
+    cloudSyncViewModel?.verificationSyncStatus?.collectAsStateWithLifecycle()?.value
+      ?: VerificationSyncStatus.NotSynced
+  var voiceLockTtlMinutes by remember { mutableStateOf(appPrefs.getVoiceLockTtlMinutes()) }
+  var pendingVoiceLock by remember {
+    mutableStateOf<Pair<VoiceLockDecision.RequireVerification, () -> Unit>?>(null)
+  }
   LaunchedEffect(cloudNotesState) {
     if (cloudNotesState is CloudUiState.Success) {
       val remoteContents = cloudNotesState.data.map { it.content.trim() }.filter { it.isNotEmpty() }
@@ -489,6 +530,94 @@ fun RishaMasterApp(
   fun pushLog(tag: String, sender: String, msg: String) {
     logs.add(MasterChatEntry(tag, sender, msg))
     if (logs.size > 60) logs.removeAt(0)
+    cloudSyncViewModel?.recordHighRiskAuditEvent("[$tag] $sender: $msg")
+  }
+
+  fun captureLocalSettingsSnapshot(): SettingsSnapshot =
+    SettingsSnapshot(
+      persona = moodConfig.voiceProfile.name,
+      voiceSpeed = moodConfig.speechRateMultiplier,
+      ambienceMode = ambienceMode.storageKey,
+      assistantMode = assistantMode.name,
+      ttsProxyUrl = ttsProxyUrl,
+      commandTimeoutSec = commandTimeoutSec,
+      hangoutTimeoutSec = hangoutTimeoutSec,
+      liveCallTimeoutSec = liveCallTimeoutSec,
+      mediumTrustThreshold = mediumTrustThreshold,
+      highTrustThreshold = highTrustThreshold,
+      voiceLockTtlMinutes = voiceLockTtlMinutes,
+      darkTheme = isDarkTheme,
+      languageTag = selectedLanguageTag,
+      displayName = memUserName,
+      birthday = memBirthday,
+      favoriteFood = memFavoriteFood,
+      memoryNote = memNote,
+    )
+
+  fun applySettingsSnapshot(snap: SettingsSnapshot) {
+    val targetRole =
+      if (snap.persona == VoiceProfile.MALE.name) CharacterRole.RIHAD else CharacterRole.RISHA
+    selectCharacterRole(targetRole)
+    val clampedSpeed = snap.voiceSpeed.coerceIn(0.9f, 1.2f)
+    moodConfig = moodConfig.copy(speechRateMultiplier = clampedSpeed)
+    appPrefs.setVoiceSpeed(clampedSpeed)
+    val targetAmbience = AmbienceMode.fromKey(snap.ambienceMode)
+    ambienceMode = targetAmbience
+    appPrefs.setAmbienceMode(targetAmbience.storageKey)
+    if (!isTerminated) {
+      ambiencePlayer.applyMode(targetAmbience)
+    }
+    val targetAssistantMode = HangoutModeGate.fromName(snap.assistantMode)
+    assistantMode = targetAssistantMode
+    appPrefs.setAssistantModeName(targetAssistantMode.name)
+    ttsProxyUrl = snap.ttsProxyUrl
+    appPrefs.setTtsProxyUrl(snap.ttsProxyUrl)
+    commandTimeoutSec = snap.commandTimeoutSec
+    hangoutTimeoutSec = snap.hangoutTimeoutSec
+    liveCallTimeoutSec = snap.liveCallTimeoutSec
+    appPrefs.setCommandTimeoutSec(snap.commandTimeoutSec)
+    appPrefs.setHangoutTimeoutSec(snap.hangoutTimeoutSec)
+    appPrefs.setLiveCallTimeoutSec(snap.liveCallTimeoutSec)
+    mediumTrustThreshold = snap.mediumTrustThreshold
+    highTrustThreshold = snap.highTrustThreshold
+    appPrefs.setMediumTrustThreshold(snap.mediumTrustThreshold)
+    appPrefs.setHighTrustThreshold(snap.highTrustThreshold)
+    safeVoiceExecutor.updateThresholds(
+      medium = snap.mediumTrustThreshold,
+      high = snap.highTrustThreshold,
+    )
+    voiceLockTtlMinutes = snap.voiceLockTtlMinutes
+    appPrefs.setVoiceLockTtlMinutes(snap.voiceLockTtlMinutes)
+    onToggleDarkTheme(snap.darkTheme)
+    selectedLanguageTag = snap.languageTag
+    appPrefs.setLanguageTag(snap.languageTag)
+    memUserName = snap.displayName
+    memBirthday = snap.birthday
+    memFavoriteFood = snap.favoriteFood
+    memNote = snap.memoryNote
+    appPrefs.setUserName(snap.displayName)
+    appPrefs.setUserBirthday(snap.birthday)
+    appPrefs.setFavoriteFood(snap.favoriteFood)
+    appPrefs.setMemoryNote(snap.memoryNote)
+  }
+
+  LaunchedEffect(cloudSyncViewModel?.currentUserId, cloudSettingsState) {
+    if (cloudSyncViewModel == null || hasAutoRestoredSettings) return@LaunchedEffect
+    if (cloudSettingsState is CloudUiState.Success) {
+      hasAutoRestoredSettings = true
+      val remoteDoc = cloudSettingsState.data ?: return@LaunchedEffect
+      val localSnapshot = captureLocalSettingsSnapshot()
+      val restoreResult = CloudSettingsSyncHelper.evaluateRestore(localSnapshot, remoteDoc)
+      if (restoreResult != null) {
+        applySettingsSnapshot(restoreResult.restored)
+        pendingRestoreBanner = restoreResult
+        pushLog(
+          "CLOUD_SYNC",
+          "সিস্টেম",
+          CloudSettingsSyncHelper.formatSummaryText(restoreResult.changedLabelsBn),
+        )
+      }
+    }
   }
 
   fun executeApprovedRequest(req: MasterAgentActionRequest): String {
@@ -526,6 +655,34 @@ fun RishaMasterApp(
     }
   }
 
+  fun runWithVoiceLock(action: ProtectedAction, onUnlocked: () -> Unit) {
+    val vm = cloudSyncViewModel
+    if (vm == null) {
+      onUnlocked()
+      return
+    }
+    val enrollmentDoc = (voiceEnrollmentState as? CloudUiState.Success)?.data
+    val syncedPayload = (verificationSyncStatus as? VerificationSyncStatus.Synced)?.payload
+    val decision =
+      VoiceActionLockGate.evaluate(
+        action = action,
+        enrolledSampleCount = enrollmentDoc?.sampleCount?.toInt() ?: 0,
+        linkedToSession = enrollmentDoc?.linkedToSession ?: false,
+        verifiedPayload = syncedPayload,
+        isKeyUnavailable = verificationSyncStatus is VerificationSyncStatus.KeyUnavailable,
+        hasIntegrityError = verificationSyncStatus is VerificationSyncStatus.IntegrityError,
+        sessionTtlMs = voiceLockTtlMinutes * 60_000L,
+      )
+    when (decision) {
+      is VoiceLockDecision.Allow -> onUnlocked()
+      is VoiceLockDecision.RequireVerification -> {
+        pendingVoiceLock = decision to onUnlocked
+        pushLog("VOICE_LOCK", "নিরাপত্তা", decision.reasonBn)
+        speak(decision.reasonBn)
+      }
+    }
+  }
+
   fun dispatchActionWithGuard(req: MasterAgentActionRequest, onImmediateAllow: (String) -> Unit) {
     val effectiveReq =
       if (!overviewConfirmEnabled && req.requiresConfirmation) {
@@ -539,7 +696,19 @@ fun RishaMasterApp(
         speak("${decision.request.summary} — অনুমোদন দিন।")
       }
       is MasterGuardDecision.Allow -> {
-        onImmediateAllow(executeApprovedRequest(effectiveReq))
+        val protectedType =
+          when (effectiveReq.type) {
+            MasterAgentActionType.MAKE_CALL -> ProtectedAction.OUTBOUND_CALL
+            MasterAgentActionType.SEND_MESSAGE -> ProtectedAction.OUTBOUND_SMS
+            else -> null
+          }
+        if (protectedType != null) {
+          runWithVoiceLock(protectedType) {
+            onImmediateAllow(executeApprovedRequest(effectiveReq))
+          }
+        } else {
+          onImmediateAllow(executeApprovedRequest(effectiveReq))
+        }
       }
       is MasterGuardDecision.Block -> {
         pushLog("BLOCK", "গার্ড", decision.reason)
@@ -1679,7 +1848,23 @@ fun RishaMasterApp(
           .padding(pad),
       contentAlignment = Alignment.TopCenter,
     ) {
-      Box(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
+      Column(modifier = Modifier.fillMaxSize().widthIn(max = 680.dp)) {
+        val activeRestoreBanner = pendingRestoreBanner
+        if (activeRestoreBanner != null) {
+          CloudSettingsRestoredBanner(
+            changedLabels = activeRestoreBanner.changedLabelsBn,
+            onKeep = { pendingRestoreBanner = null },
+            onUndo = {
+              val prev = activeRestoreBanner.previous
+              applySettingsSnapshot(prev)
+              pendingRestoreBanner = null
+              cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, prev.darkTheme)
+              pushLog("CLOUD_SYNC", "সিস্টেম", "ক্লাউড রিস্টোর বাতিল করে আগের লোকাল সেটিংস ফিরিয়ে আনা হয়েছে।")
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+          )
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when (selectedTab) {
           AppTab.HANDS_FREE -> {
             val hasMicPermission =
@@ -2335,6 +2520,73 @@ fun RishaMasterApp(
                 isEthanProfile = !activeRole.isFemale,
               )
             } else {
+              val recentGateLines =
+                logs
+                  .filter {
+                    it.tag in
+                      setOf(
+                        "TERMINATE",
+                        "VOICE_LOCK",
+                        "BLOCK",
+                        "GUARD",
+                        "SECURITY",
+                        "CALL",
+                        "MSG",
+                        "CONFIRM",
+                        "APPROVED",
+                        "OUTSIDE_KILL",
+                        "CALL_GUARD",
+                        "SAFETY",
+                      )
+                  }
+                  .takeLast(10)
+                  .map { "[${it.tag}] ${it.sender}: ${it.message}" }
+              val cloudAuditDocs =
+                (cloudAuditEventsState as? CloudUiState.Success)?.data.orEmpty()
+              val cloudAuditLines =
+                cloudAuditDocs
+                  .asReversed()
+                  .map { doc -> doc.summary.trim() }
+                  .filter { it.isNotEmpty() }
+              val mergedAuditLogs =
+                (cloudAuditLines + liveAssistantLogs + recentGateLines).distinct().takeLast(36)
+
+              val enrollDocForGate = (voiceEnrollmentState as? CloudUiState.Success)?.data
+              val isKillActive =
+                isTerminated ||
+                  coreSafetyGuard.isKillSwitchActive ||
+                  loopAndKillGuard.isStopped ||
+                  stepOneGuard.isKilled
+              val syncedVerification = verificationSyncStatus as? VerificationSyncStatus.Synced
+              val nowMsGate = System.currentTimeMillis()
+              val voiceLockTtlMs = voiceLockTtlMinutes * 60_000L
+              val voiceLockTtlLabel =
+                if (voiceLockTtlMinutes == 0) "প্রতিবার" else "${voiceLockTtlMinutes}m"
+              val isVoiceLockedOut =
+                syncedVerification != null && syncedVerification.payload.lockoutUntilMs > nowMsGate
+              val isVoiceSessionVerified =
+                voiceLockTtlMs > 0L &&
+                  syncedVerification != null &&
+                  syncedVerification.payload.verified &&
+                  (nowMsGate - syncedVerification.payload.lastVerifiedAtMs) in
+                    0L..voiceLockTtlMs
+
+              val activePendingLock = pendingVoiceLock
+              val (securityGateBadgeText, isSecurityGateAlert) =
+                when {
+                  isKillActive -> "Kill Switch সক্রিয় — সব অ্যাকশন বন্ধ (0ms Stop)" to true
+                  verificationSyncStatus is VerificationSyncStatus.KeyUnavailable ->
+                    "Key Rotation প্রয়োজন — অন্য ডিভাইসের কী শনাক্ত হয়েছে" to true
+                  isVoiceLockedOut -> "Voice Lock লকড — অতিরিক্ত ভুল চেষ্টার কারণে সাময়িক ব্লক" to true
+                  activePendingLock != null ->
+                    "Voice Lock যাচাই অপেক্ষমাণ (${activePendingLock.first.action.techLabelEn})" to true
+                  enrollDocForGate != null && enrollDocForGate.sampleCount > 0L && !isVoiceSessionVerified ->
+                    "Voice Lock সক্রিয় ($voiceLockTtlLabel) — Call / SMS / Settings-এ যাচাই আবশ্যক" to false
+                  isVoiceSessionVerified ->
+                    "Verified Session ($voiceLockTtlLabel • AES-256-GCM • rev #${syncedVerification.revision})" to false
+                  else -> "Safe Guard সক্রিয় — উচ্চ ঝুঁকির কাজে কনফার্মেশন চালু" to false
+                }
+
               RishaLiveAssistantScreen(
                 liveUi = liveAssistantUi,
                 avatarState = liveAvatarState,
@@ -2343,7 +2595,10 @@ fun RishaMasterApp(
                 hasMicPermission = hasMicPermForLive,
                 hasNotifPermission = hasNotifPermissionLive,
                 canDrawOverlay = canDrawOverlayLive,
-                logs = liveAssistantLogs,
+                logs = mergedAuditLogs,
+                securityGateBadgeText = securityGateBadgeText,
+                isSecurityGateAlert = isSecurityGateAlert,
+                cloudAuditCount = cloudAuditDocs.size,
                 onToggleOutsideService = {
                   if (outsideRunning) {
                     DualOutsideControlService.stop(context.applicationContext)
@@ -2710,6 +2965,41 @@ fun RishaMasterApp(
                   pushLog("RESUME", "সিস্টেম", "সিস্টেম আবার চালু হয়েছে।")
                 }
               },
+              notesContent = {
+                val liveCloudContents =
+                  (cloudNotesState as? CloudUiState.Success)
+                    ?.data
+                    .orEmpty()
+                    .map { it.content.trim() }
+                    .filter { it.isNotEmpty() }
+                val olderCloudContents =
+                  olderCloudNotes.map { it.content.trim() }.filter { it.isNotEmpty() }
+                val displayNotes =
+                  if (cloudSyncViewModel != null) {
+                    (liveCloudContents + olderCloudContents + savedNotes).distinct()
+                  } else {
+                    savedNotes
+                  }
+                PaginatedNotesCard(
+                  notes = displayNotes,
+                  isCloudConnected = cloudSyncViewModel != null,
+                  hasMoreNotes = hasMoreCloudNotes,
+                  isLoadingOlderNotes = isLoadingOlderNotes,
+                  onAddNote = { note ->
+                    val updated = (savedNotes + note).takeLast(30)
+                    savedNotes = updated
+                    appPrefs.saveNotes(updated)
+                    cloudSyncViewModel?.addNote(note)
+                  },
+                  onDeleteNote = { note ->
+                    val updated = savedNotes.filterNot { it == note }
+                    savedNotes = updated
+                    appPrefs.saveNotes(updated)
+                    cloudSyncViewModel?.deleteNoteByContent(note)
+                  },
+                  onLoadMore = { cloudSyncViewModel?.loadOlderNotes() },
+                )
+              },
             )
 
           AppTab.SETTINGS ->
@@ -2728,36 +3018,38 @@ fun RishaMasterApp(
                     highTrustThreshold = highTrustThreshold,
                   ),
                 onSave = { updated ->
-                  val targetRole =
-                    if (updated.voiceProfile == VoiceProfile.FEMALE) CharacterRole.RISHA
-                    else CharacterRole.RIHAD
-                  selectCharacterRole(targetRole)
-                  val clampedSpeed = updated.voiceSpeed.coerceIn(0.9f, 1.2f)
-                  moodConfig = moodConfig.copy(speechRateMultiplier = clampedSpeed)
-                  appPrefs.setVoiceSpeed(clampedSpeed)
-                  ambienceMode = updated.ambienceMode
-                  appPrefs.setAmbienceMode(updated.ambienceMode.storageKey)
-                  if (!isTerminated) {
-                    ambiencePlayer.applyMode(updated.ambienceMode)
+                  runWithVoiceLock(ProtectedAction.SECURITY_SETTINGS) {
+                    val targetRole =
+                      if (updated.voiceProfile == VoiceProfile.FEMALE) CharacterRole.RISHA
+                      else CharacterRole.RIHAD
+                    selectCharacterRole(targetRole)
+                    val clampedSpeed = updated.voiceSpeed.coerceIn(0.9f, 1.2f)
+                    moodConfig = moodConfig.copy(speechRateMultiplier = clampedSpeed)
+                    appPrefs.setVoiceSpeed(clampedSpeed)
+                    ambienceMode = updated.ambienceMode
+                    appPrefs.setAmbienceMode(updated.ambienceMode.storageKey)
+                    if (!isTerminated) {
+                      ambiencePlayer.applyMode(updated.ambienceMode)
+                    }
+                    ttsProxyUrl = updated.ttsProxyUrl
+                    appPrefs.setTtsProxyUrl(updated.ttsProxyUrl)
+                    commandTimeoutSec = updated.commandTimeoutSec
+                    hangoutTimeoutSec = updated.hangoutTimeoutSec
+                    liveCallTimeoutSec = updated.liveCallTimeoutSec
+                    appPrefs.setCommandTimeoutSec(updated.commandTimeoutSec)
+                    appPrefs.setHangoutTimeoutSec(updated.hangoutTimeoutSec)
+                    appPrefs.setLiveCallTimeoutSec(updated.liveCallTimeoutSec)
+                    mediumTrustThreshold = updated.mediumTrustThreshold
+                    highTrustThreshold = updated.highTrustThreshold
+                    appPrefs.setMediumTrustThreshold(updated.mediumTrustThreshold)
+                    appPrefs.setHighTrustThreshold(updated.highTrustThreshold)
+                    safeVoiceExecutor.updateThresholds(
+                      medium = updated.mediumTrustThreshold,
+                      high = updated.highTrustThreshold,
+                    )
+                    cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, isDarkTheme)
+                    pushLog("SETTINGS", "সিস্টেম", "Persona, Proxy, Timeout ও Security থ্রেশহোল্ড সংরক্ষিত হয়েছে।")
                   }
-                  ttsProxyUrl = updated.ttsProxyUrl
-                  appPrefs.setTtsProxyUrl(updated.ttsProxyUrl)
-                  commandTimeoutSec = updated.commandTimeoutSec
-                  hangoutTimeoutSec = updated.hangoutTimeoutSec
-                  liveCallTimeoutSec = updated.liveCallTimeoutSec
-                  appPrefs.setCommandTimeoutSec(updated.commandTimeoutSec)
-                  appPrefs.setHangoutTimeoutSec(updated.hangoutTimeoutSec)
-                  appPrefs.setLiveCallTimeoutSec(updated.liveCallTimeoutSec)
-                  mediumTrustThreshold = updated.mediumTrustThreshold
-                  highTrustThreshold = updated.highTrustThreshold
-                  appPrefs.setMediumTrustThreshold(updated.mediumTrustThreshold)
-                  appPrefs.setHighTrustThreshold(updated.highTrustThreshold)
-                  safeVoiceExecutor.updateThresholds(
-                    medium = updated.mediumTrustThreshold,
-                    high = updated.highTrustThreshold,
-                  )
-                  cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, isDarkTheme)
-                  pushLog("SETTINGS", "সিস্টেম", "Persona, Proxy, Timeout ও Security থ্রেশহোল্ড সংরক্ষিত হয়েছে।")
                 },
                 onPreviewVoice = { profile, speed ->
                   val previewCfg = moodConfig.copy(voiceProfile = profile, speechRateMultiplier = speed)
@@ -2770,10 +3062,89 @@ fun RishaMasterApp(
                   step2TtsManager.speak(text, previewCfg)
                 },
                 onBack = { showPersonaSecuritySettings = false },
+                onApplyThresholdsLive = { newMedium, newHigh ->
+                  runWithVoiceLock(ProtectedAction.SECURITY_SETTINGS) {
+                    mediumTrustThreshold = newMedium
+                    highTrustThreshold = newHigh
+                    appPrefs.setMediumTrustThreshold(newMedium)
+                    appPrefs.setHighTrustThreshold(newHigh)
+                    safeVoiceExecutor.updateThresholds(medium = newMedium, high = newHigh)
+                    cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, isDarkTheme)
+                    pushLog(
+                      "SECURITY",
+                      "সিস্টেম",
+                      "থ্রেশহোল্ড রিয়েল-টাইমে আপডেট হয়েছে: ${(newMedium * 100).toInt()}% / ${(newHigh * 100).toInt()}%।",
+                    )
+                  }
+                },
+                biometricEnrollmentContent =
+                  cloudSyncViewModel?.let { vm ->
+                    {
+                      VoiceBiometricEnrollmentCard(
+                        userId = vm.currentUserId,
+                        activePersonaKey = moodConfig.voiceProfile.name,
+                        enrollmentState = voiceEnrollmentState,
+                        biometricStatusMessage = biometricStatusMessage,
+                        isSyncing = isCloudSyncing,
+                        onEnrollSample = { persona, samplePhrase ->
+                          vm.enrollVoiceSample(
+                            persona = persona,
+                            samplePhrase = samplePhrase,
+                            onEnrolled = { sampleCount ->
+                              voiceEnrollmentStore.recordEnrollmentSample()
+                              pushLog(
+                                "VOICE_BIO",
+                                "নিরাপত্তা",
+                                "Firebase ভয়েস স্যাম্পল এনরোল হয়েছে ($persona • মোট $sampleCount)।",
+                              )
+                            },
+                          )
+                        },
+                        onVerifySample = { persona, samplePhrase ->
+                          vm.verifyVoiceSample(persona = persona, samplePhrase = samplePhrase)
+                        },
+                        onRevokeEnrollment = {
+                          vm.revokeVoiceEnrollment(
+                            onCleared = {
+                              voiceEnrollmentStore.clear()
+                              pushLog(
+                                "VOICE_BIO",
+                                "নিরাপত্তা",
+                                "Firebase ভয়েস বায়োমেট্রিক এনরোলমেন্ট মুছে ফেলা হয়েছে।",
+                              )
+                            }
+                          )
+                        },
+                        verificationSyncStatus = verificationSyncStatus,
+                        onSyncVerificationState = { persona ->
+                          vm.syncEncryptedVerificationStateNow(persona)
+                        },
+                        onRotateKeyAndVerify = { persona, samplePhrase ->
+                          vm.rotateKeyAndVerify(persona = persona, samplePhrase = samplePhrase)
+                        },
+                        selectedTtlMinutes = voiceLockTtlMinutes,
+                        onSelectTtlMinutes = { mins ->
+                          voiceLockTtlMinutes = mins
+                          appPrefs.setVoiceLockTtlMinutes(mins)
+                          vm.pushPreferencesSnapshot(appPrefs, isDarkTheme)
+                          val label = if (mins == 0) "প্রতিবার" else "${mins}m"
+                          pushLog("SECURITY", "নিরাপত্তা", "Voice Lock সেশন টাইমআউট সেট হয়েছে: $label।")
+                        },
+                      )
+                    }
+                  },
               )
             } else {
               SettingsTabContent(
                 onOpenPersonaSecuritySettings = { showPersonaSecuritySettings = true },
+                voiceLockTtlMinutes = voiceLockTtlMinutes,
+                onSelectVoiceLockTtlMinutes = { mins ->
+                  voiceLockTtlMinutes = mins
+                  appPrefs.setVoiceLockTtlMinutes(mins)
+                  cloudSyncViewModel?.pushPreferencesSnapshot(appPrefs, isDarkTheme)
+                  val label = if (mins == 0) "প্রতিবার" else "${mins}m"
+                  pushLog("SECURITY", "নিরাপত্তা", "Voice Lock সেশন টাইমআউট সেট হয়েছে: $label।")
+                },
                 showCloudAccountCard = cloudSyncViewModel != null,
                 cloudUserEmail = currentUserEmail,
                 cloudUserDisplayName = currentUserDisplayName,
@@ -2861,6 +3232,7 @@ fun RishaMasterApp(
             )
             }
         }
+        }
       }
     }
 
@@ -2875,9 +3247,19 @@ fun RishaMasterApp(
             val dec = actionGuard.approve(req)
             pendingConfirm = null
             if (dec is MasterGuardDecision.Allow) {
-              val out = executeApprovedRequest(req)
-              pushLog("APPROVED", activeRole.banglaName, out)
-              speak(out)
+              val protectedType =
+                when (req.type) {
+                  MasterAgentActionType.MAKE_CALL -> ProtectedAction.OUTBOUND_CALL
+                  MasterAgentActionType.SEND_MESSAGE -> ProtectedAction.OUTBOUND_SMS
+                  else -> null
+                }
+              val execute: () -> Unit = {
+                val out = executeApprovedRequest(req)
+                pushLog("APPROVED", activeRole.banglaName, out)
+                speak(out)
+              }
+              if (protectedType != null) runWithVoiceLock(protectedType, execute)
+              else execute()
             }
             isConfirmSubmitting = false
           }
@@ -2905,24 +3287,28 @@ fun RishaMasterApp(
         },
         onConfirm = {
           val selected = callConfirm.candidates.getOrNull(callConfirm.selectedIndex)
+          val isWhatsApp = callConfirm.isWhatsApp
+          val useSpeaker = callConfirm.useSpeaker
           pendingCallConfirmation = null
           if (selected != null) {
-            val result =
-              if (callConfirm.isWhatsApp) {
-                VoiceCallControlManager.openWhatsAppDeepLink(
-                  context.applicationContext,
-                  selected.number,
-                )
-              } else {
-                VoiceCallControlManager.openSafeDialer(
-                  context.applicationContext,
-                  selected.number,
-                  callConfirm.useSpeaker,
-                )
-              }
-            appendLiveLog(result)
-            pushLog("CALL", "সিস্টেম", result)
-            step2TtsManager.speak(result, moodConfig)
+            runWithVoiceLock(ProtectedAction.OUTBOUND_CALL) {
+              val result =
+                if (isWhatsApp) {
+                  VoiceCallControlManager.openWhatsAppDeepLink(
+                    context.applicationContext,
+                    selected.number,
+                  )
+                } else {
+                  VoiceCallControlManager.openSafeDialer(
+                    context.applicationContext,
+                    selected.number,
+                    useSpeaker,
+                  )
+                }
+              appendLiveLog(result)
+              pushLog("CALL", "সিস্টেম", result)
+              step2TtsManager.speak(result, moodConfig)
+            }
           }
         },
         onCancel = {
@@ -2948,34 +3334,77 @@ fun RishaMasterApp(
         },
         onConfirm = {
           val selectedNum = msgConfirm.candidates.getOrNull(msgConfirm.selectedIndex)?.number.orEmpty()
+          val platform = msgConfirm.platform
+          val bodyText = msgConfirm.bodyText
           pendingMessageConfirmation = null
-          val result =
-            when (msgConfirm.platform) {
-              MessagePlatform.WHATSAPP ->
-                SmartMessagingManager.openWhatsAppComposer(
-                  context.applicationContext,
-                  selectedNum,
-                  msgConfirm.bodyText,
-                )
-              MessagePlatform.MESSENGER ->
-                SmartMessagingManager.openMessengerShare(
-                  context.applicationContext,
-                  msgConfirm.bodyText,
-                )
-              MessagePlatform.SMS ->
-                SmartMessagingManager.openSmsComposer(
-                  context.applicationContext,
-                  selectedNum,
-                  msgConfirm.bodyText,
-                )
-            }
-          appendLiveLog(result)
-          pushLog("MSG", "সিস্টেম", result)
-          step2TtsManager.speak(result, moodConfig)
+          runWithVoiceLock(ProtectedAction.OUTBOUND_SMS) {
+            val result =
+              when (platform) {
+                MessagePlatform.WHATSAPP ->
+                  SmartMessagingManager.openWhatsAppComposer(
+                    context.applicationContext,
+                    selectedNum,
+                    bodyText,
+                  )
+                MessagePlatform.MESSENGER ->
+                  SmartMessagingManager.openMessengerShare(
+                    context.applicationContext,
+                    bodyText,
+                  )
+                MessagePlatform.SMS ->
+                  SmartMessagingManager.openSmsComposer(
+                    context.applicationContext,
+                    selectedNum,
+                    bodyText,
+                  )
+              }
+            appendLiveLog(result)
+            pushLog("MSG", "সিস্টেম", result)
+            step2TtsManager.speak(result, moodConfig)
+          }
         },
         onCancel = {
           pendingMessageConfirmation = null
           appendLiveLog("মেসেজ কমান্ড বাতিল করা হয়েছে।")
+        },
+      )
+    }
+
+    val activeLock = pendingVoiceLock
+    if (activeLock != null && cloudSyncViewModel != null) {
+      val (decision, onUnlockedAction) = activeLock
+      VoiceLockVerificationDialog(
+        action = decision.action,
+        reasonBn = decision.reasonBn,
+        activePersonaKey = moodConfig.voiceProfile.name,
+        needsKeyRotation = decision.needsKeyRotation,
+        isLockedOut = decision.isLockedOut,
+        lockoutRemainingSec = decision.lockoutRemainingSec,
+        isSyncing = isCloudSyncing,
+        onVerifyPhrase = { persona, phrase, onSuccess, onError ->
+          cloudSyncViewModel.verifyVoiceSample(
+            persona = persona,
+            samplePhrase = phrase,
+            onVerified = onSuccess,
+            onFailed = onError,
+          )
+        },
+        onRotateAndVerify = { persona, phrase, onSuccess, onError ->
+          cloudSyncViewModel.rotateKeyAndVerify(
+            persona = persona,
+            samplePhrase = phrase,
+            onSuccess = onSuccess,
+            onFailure = onError,
+          )
+        },
+        onUnlocked = {
+          pendingVoiceLock = null
+          pushLog("VOICE_LOCK", "নিরাপত্তা", "Voice Lock যাচাই সফল (${decision.action.techLabelEn})।")
+          onUnlockedAction()
+        },
+        onDismiss = {
+          pendingVoiceLock = null
+          pushLog("VOICE_LOCK", "নিরাপত্তা", "${decision.action.techLabelEn} যাচাই বাতিল করা হয়েছে।")
         },
       )
     }
@@ -3222,6 +3651,7 @@ private fun DashboardTabContent(
   permissionItems: List<PermissionItemStatus> = emptyList(),
   onFixPermissionItem: (PermissionItemStatus) -> Unit = {},
   onToggleTerminate: (Boolean) -> Unit,
+  notesContent: @Composable () -> Unit = {},
 ) {
   Column(
     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -3255,6 +3685,8 @@ private fun DashboardTabContent(
       ownerPhrase = ownerPhrase,
       onOwnerPhraseChange = onOwnerPhraseChange,
     )
+
+    notesContent()
 
     Card(
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -3375,36 +3807,38 @@ private fun DashboardTabContent(
       }
     }
 
-    RishaRealCapabilitiesCard()
+    CollapsibleSpecsSection(cardCount = 13) {
+      RishaRealCapabilitiesCard()
 
-    CallControlSpecCard()
+      CallControlSpecCard()
 
-    MessagingSpecCard()
+      MessagingSpecCard()
 
-    SystemDoorsStatusCard()
+      SystemDoorsStatusCard()
 
-    FourBridgeControlCard()
+      FourBridgeControlCard()
 
-    RisaPermissionGuideCard()
+      RisaPermissionGuideCard()
 
-    SupportedAppsDirectoryCard()
+      SupportedAppsDirectoryCard()
 
-    NoCodeVoiceSetupCard(
-      voiceProfile = voiceProfile,
-      voiceSpeed = voiceSpeed,
-      ambienceMode = ambienceMode,
-      onPreviewVoice = onPreviewVoice,
-    )
+      NoCodeVoiceSetupCard(
+        voiceProfile = voiceProfile,
+        voiceSpeed = voiceSpeed,
+        ambienceMode = ambienceMode,
+        onPreviewVoice = onPreviewVoice,
+      )
 
-    CustomerSupportFlowCard()
+      CustomerSupportFlowCard()
 
-    EmotionEngineCard(currentEmotion = currentEmotion)
+      EmotionEngineCard(currentEmotion = currentEmotion)
 
-    PipelineTraceCard(trace = latestPipelineTrace, toolJson = latestToolJson)
+      PipelineTraceCard(trace = latestPipelineTrace, toolJson = latestToolJson)
 
-    RishaArchitectureCard()
+      RishaArchitectureCard()
 
-    TodayRishaSpecCard()
+      TodayRishaSpecCard()
+    }
 
     if (!isTerminated) {
       Button(
@@ -3437,6 +3871,8 @@ private fun DashboardTabContent(
 @Composable
 private fun SettingsTabContent(
   onOpenPersonaSecuritySettings: () -> Unit = {},
+  voiceLockTtlMinutes: Int = 15,
+  onSelectVoiceLockTtlMinutes: (Int) -> Unit = {},
   showCloudAccountCard: Boolean = false,
   cloudUserEmail: String = "",
   cloudUserDisplayName: String = "",
@@ -3511,6 +3947,11 @@ private fun SettingsTabContent(
     ) {
       Text("Persona, Proxy, Timeouts & Security Settings", fontWeight = FontWeight.SemiBold)
     }
+
+    VoiceLockTimeoutPickerCard(
+      selectedTtlMinutes = voiceLockTtlMinutes,
+      onSelectTtlMinutes = onSelectVoiceLockTtlMinutes,
+    )
 
     // ব্যক্তিগত মেমোরি কার্ড (লোকাল ডিভাইস স্টোরেজ — নাম, জন্মদিন, পছন্দের খাবার)
     Surface(

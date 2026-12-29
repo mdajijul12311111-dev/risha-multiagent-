@@ -41,6 +41,7 @@ service cloud.firestore {
              data.mediumTrustThreshold is number && data.mediumTrustThreshold >= 0.50 && data.mediumTrustThreshold <= 0.90 &&
              data.highTrustThreshold is number && data.highTrustThreshold >= 0.70 && data.highTrustThreshold <= 0.98 &&
              (data.highTrustThreshold - data.mediumTrustThreshold) >= 0.049 &&
+             (!('voiceLockTtlMinutes' in data) || (data.voiceLockTtlMinutes is int && data.voiceLockTtlMinutes in [0, 5, 15, 30])) &&
              data.darkTheme is bool &&
              data.languageTag is string && data.languageTag.size() >= 2 && data.languageTag.size() <= 16 &&
              (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
@@ -60,7 +61,7 @@ service cloud.firestore {
 
     match /users/{userId}/settings/{settingId} {
       allow get: if isOwner(userId) && isValidId(settingId) && settingId == 'preferences';
-      allow list: if isOwner(userId);
+      allow list: if false;
 
       allow create: if isOwner(userId) &&
                        isValidId(settingId) &&
@@ -74,7 +75,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'persona', 'voiceSpeed', 'ambienceMode', 'assistantMode',
                          'ttsProxyUrl', 'commandTimeoutSec', 'hangoutTimeoutSec', 'liveCallTimeoutSec',
-                         'mediumTrustThreshold', 'highTrustThreshold', 'darkTheme', 'languageTag',
+                         'mediumTrustThreshold', 'highTrustThreshold', 'voiceLockTtlMinutes', 'darkTheme', 'languageTag',
                          'displayName', 'birthday', 'favoriteFood', 'memoryNote',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -89,7 +90,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'persona', 'voiceSpeed', 'ambienceMode', 'assistantMode',
                          'ttsProxyUrl', 'commandTimeoutSec', 'hangoutTimeoutSec', 'liveCallTimeoutSec',
-                         'mediumTrustThreshold', 'highTrustThreshold', 'darkTheme', 'languageTag',
+                         'mediumTrustThreshold', 'highTrustThreshold', 'voiceLockTtlMinutes', 'darkTheme', 'languageTag',
                          'displayName', 'birthday', 'favoriteFood', 'memoryNote',
                          'updatedAt'
                        ]);
@@ -115,6 +116,135 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(noteId);
+    }
+
+    function isValidVoiceEnrollment(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.persona is string && (data.persona == 'FEMALE' || data.persona == 'MALE' || data.persona == 'BOTH') &&
+             data.saltHex is string && data.saltHex.size() >= 16 && data.saltHex.size() <= 64 &&
+             data.saltHex.matches('^[a-f0-9]+$') &&
+             data.sampleHashes is list && data.sampleHashes.size() <= 10 &&
+             (data.sampleHashes.size() == 0 ||
+               (data.sampleHashes[0] is string && data.sampleHashes[0].size() == 64 && data.sampleHashes[0].matches('^[a-f0-9]{64}$'))) &&
+             data.sampleCount is int && data.sampleCount >= 0 && data.sampleCount <= 10 &&
+             data.sampleCount == data.sampleHashes.size() &&
+             data.linkedToSession is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/voice_enrollments/{enrollmentId} {
+      allow get: if isOwner(userId) && isValidId(enrollmentId) && enrollmentId == 'primary';
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(enrollmentId) &&
+                       enrollmentId == 'primary' &&
+                       incoming().keys().hasAll([
+                         'userId', 'persona', 'saltHex', 'sampleHashes',
+                         'sampleCount', 'linkedToSession', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'persona', 'saltHex', 'sampleHashes',
+                         'sampleCount', 'linkedToSession', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVoiceEnrollment(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(enrollmentId) &&
+                       enrollmentId == 'primary' &&
+                       isValidVoiceEnrollment(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'persona', 'saltHex', 'sampleHashes', 'sampleCount',
+                         'linkedToSession', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(enrollmentId) && enrollmentId == 'primary';
+    }
+
+    function isValidVoiceVerificationState(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.schemaVersion is int && data.schemaVersion == 1 &&
+             data.keyId is string && data.keyId.size() >= 1 && data.keyId.size() <= 64 &&
+             data.keyId.matches('^[a-zA-Z0-9_\\-]+$') &&
+             data.algorithm is string && data.algorithm == 'AES-256-GCM' &&
+             data.ivBase64 is string && data.ivBase64.size() >= 16 && data.ivBase64.size() <= 24 &&
+             data.ivBase64.matches('^[A-Za-z0-9+/=]+$') &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 16 && data.ciphertextBase64.size() <= 4096 &&
+             data.ciphertextBase64.matches('^[A-Za-z0-9+/=]+$') &&
+             data.aadDigestHex is string && data.aadDigestHex.matches('^[a-f0-9]{64}$') &&
+             data.payloadState is string && (data.payloadState == 'ACTIVE' || data.payloadState == 'LOCKED' || data.payloadState == 'REVOKED') &&
+             data.syncRevision is int && data.syncRevision >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/voice_verification_state/{stateId} {
+      allow get: if isOwner(userId) && isValidId(stateId) && stateId == 'primary';
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(stateId) &&
+                       stateId == 'primary' &&
+                       incoming().keys().hasAll([
+                         'userId', 'schemaVersion', 'keyId', 'algorithm', 'ivBase64',
+                         'ciphertextBase64', 'aadDigestHex', 'payloadState',
+                         'syncRevision', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'schemaVersion', 'keyId', 'algorithm', 'ivBase64',
+                         'ciphertextBase64', 'aadDigestHex', 'payloadState',
+                         'syncRevision', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().syncRevision == 1 &&
+                       isValidVoiceVerificationState(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(stateId) &&
+                       stateId == 'primary' &&
+                       isValidVoiceVerificationState(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().algorithm == existing().algorithm &&
+                       incoming().schemaVersion == existing().schemaVersion &&
+                       incoming().syncRevision == existing().syncRevision + 1 &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'keyId', 'ivBase64', 'ciphertextBase64', 'aadDigestHex',
+                         'payloadState', 'syncRevision', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(stateId) && stateId == 'primary';
+    }
+
+    function isValidAuditEvent(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.riskLevel is string && (data.riskLevel == 'HIGH_RISK' || data.riskLevel == 'MEDIUM_RISK') &&
+             data.gateStatus is string && (
+               data.gateStatus == 'KILL_SWITCH' ||
+               data.gateStatus == 'LOCKED_VOICE_GATE' ||
+               data.gateStatus == 'BLOCKED' ||
+               data.gateStatus == 'AWAITING_CONFIRM' ||
+               data.gateStatus == 'ALLOWED'
+             ) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/audit_events/{eventId} {
+      allow get: if isOwner(userId) && isValidId(eventId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(eventId) &&
+                       incoming().keys().hasAll(['userId', 'riskLevel', 'gateStatus', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'riskLevel', 'gateStatus', 'category', 'summary', 'createdAt']) &&
+                       isValidAuditEvent(incoming());
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(eventId);
     }
   }
 }
